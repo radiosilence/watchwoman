@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.4
+
+### Changed
+
+- **One Homebrew tap.** Install from `radiosilence/tap`, which holds every radiosilence formula and cask; `brew update` moves installs from the old per-project tap.
+
+### Fixed
+
+- **Linux watches no longer follow symlinks.** The recursive inotify watch followed symlinked directories, unlike the initial crawl and watchman. pnpm's `node_modules` symlinks made registration walk an exploding number of paths, which left jj hanging, and symlinks pointing outside the root, such as Nix `result` links, failed with `PermissionDenied`. Changes beneath a symlinked directory are no longer reported through the link. Thanks to Bas for the fix.
+
+### Internal
+
+- **Releases publish to crates.io through trusted publishing.** The publish job exchanges its OIDC identity for a short-lived crates.io token, so no registry credential is stored in the repository.
+- **Builds use the latest stable Rust.** `rust-version` is removed from the manifests, so dependency resolution targets the toolchain in use instead of holding crates back for an old compiler; mise installs `rust` at `latest`; the MSRV CI job is removed, since there is no longer a minimum version to check.
+
 ## 0.8.3
 
 ### Security
