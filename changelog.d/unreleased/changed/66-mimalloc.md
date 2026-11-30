@@ -1,0 +1,1 @@
+- **mimalloc.** The binary now uses mimalloc as its global allocator, which is faster than the system allocator under concurrent load and returns freed memory to the system.

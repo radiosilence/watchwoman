@@ -11,3 +11,8 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// mimalloc is faster than the system allocator (musl's especially) when
+/// threads allocate at once, and returns freed memory to the system.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
