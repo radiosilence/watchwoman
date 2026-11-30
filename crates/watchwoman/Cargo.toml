@@ -63,6 +63,7 @@ bumpalo.workspace = true
 hashbrown.workspace = true
 allocator-api2.workspace = true
 indexmap = { version = "2", features = ["serde"] }
+mimalloc = "0.1.52"
 
 # jemalloc gives us two things the system allocator on macOS won't:
 # (1) more aggressive page-return behaviour by default, and (2) an
