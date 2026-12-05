@@ -1,1 +1,1 @@
-- **mimalloc.** The binary now uses mimalloc as its global allocator, which is faster than the system allocator under concurrent load and returns freed memory to the system.
+- **mimalloc on musl and Windows.** Builds that do not use jemalloc (musl and Windows) now use mimalloc as the global allocator instead of the system allocator, which is faster under concurrent load and returns freed memory to the system. macOS and Linux glibc keep jemalloc, whose purge and statistics the daemon relies on.
