@@ -145,7 +145,7 @@ mod imp {
 
 #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
 mod imp {
-    pub const NAME: &str = "system";
+    pub const NAME: &str = "mimalloc";
 
     pub fn purge() {}
 

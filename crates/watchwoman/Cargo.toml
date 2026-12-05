@@ -63,7 +63,6 @@ bumpalo.workspace = true
 hashbrown.workspace = true
 allocator-api2.workspace = true
 indexmap = { version = "2", features = ["serde"] }
-mimalloc = "0.1.52"
 
 # jemalloc gives us two things the system allocator on macOS won't:
 # (1) more aggressive page-return behaviour by default, and (2) an
@@ -91,6 +90,9 @@ mimalloc = "0.1.52"
 [target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))'.dependencies]
 tikv-jemallocator = { version = "0.7", features = ["unprefixed_malloc_on_supported_platforms"] }
 tikv-jemalloc-sys = { version = "0.7", features = ["stats"] }
+
+[target.'cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))'.dependencies]
+mimalloc = "0.1.52"
 
 [dev-dependencies]
 watchwoman-tests = { path = "../watchwoman-tests" }
