@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.5
+
+### Changed
+
+- **mimalloc on musl and Windows.** Builds that do not use jemalloc (musl and Windows) now use mimalloc as the global allocator instead of the system allocator, which is faster under concurrent load and returns freed memory to the system. macOS and Linux glibc keep jemalloc, whose purge and statistics the daemon relies on.
+
+### Internal
+
+- **Cargo dependencies updated.** `cargo update` moves 43 crate(s) to their newest releases: `allocator-api2`, `anstream`, `anstyle`, `anstyle-parse`, `anstyle-query`, `anstyle-wincon`, `anyhow`, `bit-vec`, `bstr`, `bumpalo`, `bytes`, `cc`, `clap`, `clap_builder`, `clap_complete`, `clap_derive`, `clap_lex`, `colorchoice`, `const-oid`, `errno`, `find-msvc-tools`, `globset`, `hashbrown`, `ignore`, `itoa`, `mio`, `nix`, `notify`, `notify-types`, `pin-project-lite`, `rand`, `regex`, `regex-automata`, `regex-syntax`, `smallvec`, `syn`, `toml_datetime`, `toml_edit`, `toml_parser`, `walkdir`, `windows-link`, `windows-sys`, `winnow`.
+
 ## 0.8.4
 
 ### Changed
