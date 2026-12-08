@@ -12,9 +12,9 @@ use std::sync::Arc;
 use anyhow::Context;
 use indexmap::IndexMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{unix::OwnedWriteHalf, UnixListener, UnixStream};
+use tokio::net::{UnixListener, UnixStream, unix::OwnedWriteHalf};
 use tokio::sync::mpsc;
-use watchwoman_protocol::{bser, json, Encoding, Value};
+use watchwoman_protocol::{Encoding, Value, bser, json};
 
 use super::session::Session;
 use super::state::DaemonState;

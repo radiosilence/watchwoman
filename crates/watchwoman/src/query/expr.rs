@@ -228,7 +228,7 @@ fn parse_array(items: &[Value]) -> Result<Expr, CommandError> {
         other => {
             return Err(CommandError::BadArgs(format!(
                 "unknown expression operator `{other}`"
-            )))
+            )));
         }
     })
 }

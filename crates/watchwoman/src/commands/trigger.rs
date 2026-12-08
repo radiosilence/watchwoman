@@ -20,7 +20,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::root::{Root, Trigger, TriggerStdin};
 use crate::daemon::state::DaemonState;
 use crate::query;

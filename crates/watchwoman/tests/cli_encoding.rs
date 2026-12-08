@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use watchwoman_protocol::{bser, Encoding, Value};
+use watchwoman_protocol::{Encoding, Value, bser};
 use watchwoman_tests::Harness;
 
 #[test]
@@ -65,10 +65,12 @@ fn cli_encodes_stdin_responses_and_errors_as_bser() {
         let (value, used) = bser::decode_pdu(&output.stdout).expect("decode BSER");
         assert_eq!(used, output.stdout.len());
         let object = value.as_object().unwrap();
-        assert!(object
-            .get(if success { "version" } else { "error" })
-            .and_then(Value::as_str)
-            .is_some());
+        assert!(
+            object
+                .get(if success { "version" } else { "error" })
+                .and_then(Value::as_str)
+                .is_some()
+        );
     }
 }
 

@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::{CommandFactory, Parser};
-use clap_complete::{generate, Shell};
+use clap_complete::{Shell, generate};
 use indexmap::IndexMap;
-use watchwoman_protocol::{bser, json, Value};
+use watchwoman_protocol::{Value, bser, json};
 
 use crate::sock;
 
@@ -1165,7 +1165,7 @@ fn connect_or_spawn(
                 let _ = std::fs::remove_file(sock_path);
             }
             Err(e) => {
-                return Err(e).with_context(|| format!("connecting to {}", sock_path.display()))
+                return Err(e).with_context(|| format!("connecting to {}", sock_path.display()));
             }
         }
     }
@@ -1250,7 +1250,7 @@ fn libc_setsid() -> i32 {
 
 #[cfg(unix)]
 mod libc_ffi {
-    extern "C" {
+    unsafe extern "C" {
         pub fn setsid() -> i32;
     }
 }

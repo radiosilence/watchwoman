@@ -28,9 +28,10 @@ fn subscribe_emits_changes() {
     let resp = c
         .call("subscribe", [root.clone(), Value::String("t".into()), sub])
         .unwrap();
-    assert!(resp
-        .as_object()
-        .is_some_and(|o| o.contains_key("subscribe")));
+    assert!(
+        resp.as_object()
+            .is_some_and(|o| o.contains_key("subscribe"))
+    );
 
     scratch.write("new.txt", b"hello").unwrap();
 

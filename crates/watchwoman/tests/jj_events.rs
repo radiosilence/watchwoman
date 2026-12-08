@@ -244,15 +244,17 @@ fn a_general_watchman_query_promotes_a_jj_root_to_a_full_index() {
         Value::Array(vec![Value::String("name".into())]),
     );
     let result = c.call("query", [root, Value::Object(spec)]).unwrap();
-    assert!(result
-        .as_object()
-        .unwrap()
-        .get("files")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|file| file.as_str() == Some("preexisting.txt")));
+    assert!(
+        result
+            .as_object()
+            .unwrap()
+            .get("files")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file.as_str() == Some("preexisting.txt"))
+    );
     let status = c.call("status", []).unwrap();
     let roots = status
         .as_object()
@@ -410,13 +412,15 @@ fn tombstone_sweeps_leave_jj_clocks_answerable() {
     let response = c.call("query", [root, jj_query(Some(&clock))]).unwrap();
     let result = response.as_object().unwrap();
     assert_eq!(result.get("is_fresh_instance"), Some(&Value::Bool(false)));
-    assert!(result
-        .get("files")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|file| file.as_str() == Some("tracked.txt")));
+    assert!(
+        result
+            .get("files")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file.as_str() == Some("tracked.txt"))
+    );
 }
 
 /// A clock after which the index has settled. Events for files written

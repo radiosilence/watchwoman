@@ -3,7 +3,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::state::DaemonState;
 
 const CAPABILITIES: &[&str] = &[
@@ -468,7 +468,7 @@ struct SelfUsage {
 /// read the live resident set instead, plus the footprint, because on
 /// their own each tells only half the story.
 fn self_resource_usage() -> SelfUsage {
-    use nix::sys::resource::{getrusage, UsageWho};
+    use nix::sys::resource::{UsageWho, getrusage};
     let cpu = getrusage(UsageWho::RUSAGE_SELF).ok();
     let to_ms = |t: nix::sys::time::TimeVal| -> u64 {
         let secs = t.tv_sec().max(0) as u64;
@@ -584,7 +584,7 @@ fn current_footprint_bytes() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-extern "C" {
+unsafe extern "C" {
     fn mach_task_self() -> u32;
     fn task_info(
         target_task: u32,
@@ -662,11 +662,7 @@ fn page_size_bytes() -> Option<u64> {
     }
     // SAFETY: getpagesize() is a leaf syscall wrapper; no preconditions.
     let n = unsafe { getpagesize() };
-    if n > 0 {
-        Some(n as u64)
-    } else {
-        None
-    }
+    if n > 0 { Some(n as u64) } else { None }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

@@ -74,7 +74,7 @@ pub fn encode_pdu(value: &Value, version: Encoding) -> Result<Vec<u8>> {
         Encoding::Json => {
             return Err(ProtocolError::Bser(
                 "encode_pdu called with Encoding::Json".into(),
-            ))
+            ));
         }
     }
     write_int(&mut out, payload.len() as i64);
@@ -274,7 +274,7 @@ fn read_int_from<R: Read>(r: &mut R) -> Result<i64> {
         other => {
             return Err(ProtocolError::Bser(format!(
                 "expected int tag, got {other:#x}"
-            )))
+            )));
         }
     };
     let mut raw = vec![0u8; n_bytes];
@@ -342,7 +342,7 @@ fn read_value(buf: &[u8]) -> Result<(Value, usize)> {
                     other => {
                         return Err(ProtocolError::Bser(format!(
                             "object key must be string, got {other:?}"
-                        )))
+                        )));
                     }
                 };
                 let (v, vconsumed) = read_value(&buf[pos..])?;

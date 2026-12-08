@@ -8,7 +8,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::root::Root;
 use crate::daemon::state::DaemonState;
 

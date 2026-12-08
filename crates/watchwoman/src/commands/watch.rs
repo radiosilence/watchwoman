@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::alloc;
 use crate::daemon::state::DaemonState;
 

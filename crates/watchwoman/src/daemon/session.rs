@@ -9,8 +9,8 @@
 //! copies all fail, and any subscription push tasks notice and tear
 //! themselves down.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::mpsc;
 use watchwoman_protocol::{Encoding, Value};

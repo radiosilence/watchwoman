@@ -14,7 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use watchwoman_protocol::{bser, Encoding, Value};
+use watchwoman_protocol::{Encoding, Value, bser};
 
 fn fixtures_root() -> PathBuf {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
