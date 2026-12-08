@@ -156,6 +156,10 @@ jobs:
             m=$(grep -E "$1" <<<"$files" | grep -vE '\.md$' || true)
             [ -n "$m" ]
           }
+          # A workflow change counts for every job on main, and on a pull request
+          # only for the workflow lint: a full run for every CI edit buys nothing
+          # main's own run does not catch.
+          github='|^\.github/'; [ "${{ github.event_name }}" != pull_request ] || github=
           # Changed files of the given extensions that mention a pattern.
           mentions() {
             local f
@@ -180,15 +184,15 @@ jobs:
               eval "$(printf '%s\n' "$reach" | sed 's/^/lock_/')"
             fi
 
-            touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^mise-tasks/package$|^\.github/' || rust=false
-            touches '^mise-tasks/package$|^\.github/' || package=false
+            touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^mise-tasks/package$'"$github" || rust=false
+            touches '^mise-tasks/package$'"$github" || package=false
             touches '^\.github/(workflows|actions)/' || workflows=false
 
             # The arm64 runners are few. A pull request takes them only for
             # code that names an architecture, or a lock change that reaches
             # a package only arm64 compiles.
             arm=false
-            if [ "$lock_arm" = true ] || touches '^\.cargo/|^rust-toolchain|^\.github/' \
+            if [ "$lock_arm" = true ] || touches '^\.cargo/|^rust-toolchain'"$github" \
               || mentions 'rs|toml' 'target_arch'; then
               arm=true
             fi
@@ -202,7 +206,7 @@ jobs:
             # is caught without editing this list.
             macos=false
             if [ "$lock_macos" = true ] \
-              || touches '^crates/watchwoman/src/(daemon/|cli\.rs$|lib\.rs$|commands/(info|watch|debug)\.rs$)|^crates/watchwoman/tests/|^crates/watchwoman-tests/|(^|/)Cargo\.toml$|(^|/)build\.rs$|^\.cargo/|^rust-toolchain|^mise-tasks/package$|^\.github/' \
+              || touches '^crates/watchwoman/src/(daemon/|cli\.rs$|lib\.rs$|commands/(info|watch|debug)\.rs$)|^crates/watchwoman/tests/|^crates/watchwoman-tests/|(^|/)Cargo\.toml$|(^|/)build\.rs$|^\.cargo/|^rust-toolchain|^mise-tasks/package$'"$github" \
               || mentions 'rs' 'target_os = "macos"'; then
               macos=true
             fi
