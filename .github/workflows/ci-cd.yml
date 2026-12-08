@@ -23,6 +23,9 @@ permissions:
   contents: read
 
 env:
+  # A task runs with the tools its job installed, never installing the rest
+  # of mise.toml on the way.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -31,7 +34,7 @@ env:
 # group of its own and is never cancelled, and nor is a manual run, which is
 # how a failed release is retried. The group is chosen before any job runs, so
 # it cannot ask `changes`: a push may release when its head commit is titled
-# `release: ` (as `just release` names its pull request) or changes
+# `release: ` (as `mise run release` names its pull request) or changes
 # `Cargo.toml`, which catches a version bump merged under any other title at
 # the cost of also keeping a dependency change from being cancelled.
 concurrency:
@@ -78,7 +81,7 @@ jobs:
         # Allowlists, so the question is "did any source of this domain
         # change?" rather than "was everything recognisably irrelevant?". A new
         # top-level directory of code is invisible here until it is added
-        # below. Markdown is documentation wherever it sits. The justfile and
+        # below. Markdown is documentation wherever it sits. The mise-tasks/ and
         # mise.toml are in no domain: CI installs its toolchains with
         # rust-toolchain actions and runs cargo directly.
         #
@@ -299,7 +302,7 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
-  # CHANGELOG.md is generated from changelog.d/ (scripts/changelog.py). A pull
+  # CHANGELOG.md is generated from changelog.d/ (mise-tasks/changelog/_default). A pull
   # request adds fragments without regenerating it, so only its fragments and
   # the released versions are checked; one that writes CHANGELOG.md, as a
   # release does, must write exactly what the fragments make. Every change
@@ -312,14 +315,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - run: python3 -m unittest scripts/test_changelog.py
+      - run: mise-tasks/changelog/test
       - env:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = "pull_request" ] && git diff --name-only HEAD^1 HEAD | grep -qx CHANGELOG.md; then
-            python3 scripts/changelog.py --check
+            mise-tasks/changelog/_default --check
           else
-            python3 scripts/changelog.py --lint
+            mise-tasks/changelog/_default --lint
           fi
 
   actionlint:
@@ -403,7 +406,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - run: cargo build --release --locked --target ${{ matrix.target }} --bins -p watchwoman
-      - run: scripts/package.sh ${{ matrix.target }}
+      - run: mise-tasks/package ${{ matrix.target }}
       # Named for the platform alone; the release gathers `watchwoman-*`.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -443,7 +446,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - run: cargo build --release --locked --target ${{ matrix.target }} --bins -p watchwoman
-      - run: scripts/package.sh ${{ matrix.target }}
+      - run: mise-tasks/package ${{ matrix.target }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: watchwoman-${{ matrix.platform }}
@@ -492,7 +495,7 @@ jobs:
         run: cargo build --release --locked --target "$TARGET" --bins -p watchwoman
       - name: Package
         if: ${{ !cancelled() && steps.cache.outcome == 'success' && env.PACKAGE == 'true' }}
-        run: scripts/package.sh "$TARGET"
+        run: mise-tasks/package "$TARGET"
 
   # The one status the ruleset requires. Skipped jobs are domains the change
   # does not touch and pass; anything failed or cancelled fails it.
@@ -560,7 +563,7 @@ jobs:
           api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
           api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
           api-issuer-id: ${{ secrets.APPLE_API_ISSUER_ID }}
-      - run: scripts/package.sh "$TARGET"
+      - run: mise-tasks/package "$TARGET"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: watchwoman-macos-arm64
@@ -725,7 +728,7 @@ jobs:
             fi
             echo "$val"
           }
-          # Tarball names as scripts/package.sh writes them.
+          # Tarball names as mise-tasks/package writes them.
           MACOS_ARM_SHA=$(must "watchwoman-${VERSION}-aarch64-apple-darwin.tar.gz")
           LINUX_ARM_SHA=$(must "watchwoman-${VERSION}-aarch64-unknown-linux-gnu.tar.gz")
           LINUX_AMD_SHA=$(must "watchwoman-${VERSION}-x86_64-unknown-linux-gnu.tar.gz")

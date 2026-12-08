@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+#MISE description="Packages a release build of every watchwoman binary for one target into"
+#MISE hide=true
 # Packages a release build of every watchwoman binary for one target into
 # dist/watchwoman-<version>-<target>.tar.gz and its .sha256.
 set -euo pipefail
