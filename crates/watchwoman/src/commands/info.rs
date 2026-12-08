@@ -3,7 +3,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::state::DaemonState;
 
 const CAPABILITIES: &[&str] = &[
@@ -143,24 +143,24 @@ pub fn get_pid() -> CommandResult {
 pub fn version(args: &[Value]) -> CommandResult {
     let mut caps = IndexMap::new();
     let mut error: Option<String> = None;
-    if let Some(spec) = args.first() {
-        if let Some(obj) = spec.as_object() {
-            if let Some(required) = obj.get("required").and_then(Value::as_array) {
-                for c in required {
-                    if let Some(name) = c.as_str() {
-                        let have = has_capability(name);
-                        caps.insert(name.to_owned(), Value::Bool(have));
-                        if !have && error.is_none() {
-                            error = Some(format!("required capability `{name}` is not supported"));
-                        }
+    if let Some(spec) = args.first()
+        && let Some(obj) = spec.as_object()
+    {
+        if let Some(required) = obj.get("required").and_then(Value::as_array) {
+            for c in required {
+                if let Some(name) = c.as_str() {
+                    let have = has_capability(name);
+                    caps.insert(name.to_owned(), Value::Bool(have));
+                    if !have && error.is_none() {
+                        error = Some(format!("required capability `{name}` is not supported"));
                     }
                 }
             }
-            if let Some(optional) = obj.get("optional").and_then(Value::as_array) {
-                for c in optional {
-                    if let Some(name) = c.as_str() {
-                        caps.insert(name.to_owned(), Value::Bool(has_capability(name)));
-                    }
+        }
+        if let Some(optional) = obj.get("optional").and_then(Value::as_array) {
+            for c in optional {
+                if let Some(name) = c.as_str() {
+                    caps.insert(name.to_owned(), Value::Bool(has_capability(name)));
                 }
             }
         }
@@ -198,10 +198,10 @@ pub fn get_config(args: &[Value]) -> CommandResult {
     // those contents verbatim. Otherwise return an empty config.
     if let Some(path) = args.first().and_then(Value::as_str) {
         let file = std::path::PathBuf::from(path).join(".watchmanconfig");
-        if let Ok(bytes) = std::fs::read(&file) {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                return Ok(obj([("config", json_to_value(v))]));
-            }
+        if let Ok(bytes) = std::fs::read(&file)
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        {
+            return Ok(obj([("config", json_to_value(v))]));
         }
     }
     Ok(obj([("config", Value::Object(IndexMap::new()))]))
@@ -468,7 +468,7 @@ struct SelfUsage {
 /// read the live resident set instead, plus the footprint, because on
 /// their own each tells only half the story.
 fn self_resource_usage() -> SelfUsage {
-    use nix::sys::resource::{getrusage, UsageWho};
+    use nix::sys::resource::{UsageWho, getrusage};
     let cpu = getrusage(UsageWho::RUSAGE_SELF).ok();
     let to_ms = |t: nix::sys::time::TimeVal| -> u64 {
         let secs = t.tv_sec().max(0) as u64;
@@ -584,7 +584,7 @@ fn current_footprint_bytes() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-extern "C" {
+unsafe extern "C" {
     fn mach_task_self() -> u32;
     fn task_info(
         target_task: u32,
@@ -657,16 +657,12 @@ fn current_rss_bytes() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 fn page_size_bytes() -> Option<u64> {
-    extern "C" {
+    unsafe extern "C" {
         fn getpagesize() -> i32;
     }
     // SAFETY: getpagesize() is a leaf syscall wrapper; no preconditions.
     let n = unsafe { getpagesize() };
-    if n > 0 {
-        Some(n as u64)
-    } else {
-        None
-    }
+    if n > 0 { Some(n as u64) } else { None }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

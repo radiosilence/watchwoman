@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use clap::Parser;
 use indexmap::IndexMap;
-use watchwoman_protocol::{json, Value};
+use watchwoman_protocol::{Value, json};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -138,12 +138,12 @@ fn run() -> anyhow::Result<()> {
             }
         }
 
-        if let Some(t) = last_event {
-            if t.elapsed() >= settle {
-                last_event = None;
-                if let Err(err) = fire(&root, &cli.command) {
-                    eprintln!("watchman-make: command failed: {err:#}");
-                }
+        if let Some(t) = last_event
+            && t.elapsed() >= settle
+        {
+            last_event = None;
+            if let Err(err) = fire(&root, &cli.command) {
+                eprintln!("watchman-make: command failed: {err:#}");
             }
         }
     }

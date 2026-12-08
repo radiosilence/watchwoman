@@ -28,9 +28,10 @@ fn subscribe_emits_changes() {
     let resp = c
         .call("subscribe", [root.clone(), Value::String("t".into()), sub])
         .unwrap();
-    assert!(resp
-        .as_object()
-        .is_some_and(|o| o.contains_key("subscribe")));
+    assert!(
+        resp.as_object()
+            .is_some_and(|o| o.contains_key("subscribe"))
+    );
 
     scratch.write("new.txt", b"hello").unwrap();
 
@@ -47,11 +48,11 @@ fn subscribe_emits_changes() {
         {
             for f in files {
                 // `fields:["name"]` returns bare strings per watchman's shortcut.
-                if let Some(name) = f.as_str() {
-                    if name == "new.txt" {
-                        got_name = true;
-                        break;
-                    }
+                if let Some(name) = f.as_str()
+                    && name == "new.txt"
+                {
+                    got_name = true;
+                    break;
                 }
             }
             if got_name {

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use watchwoman_protocol::Value;
 
-use super::{obj, CommandError, CommandResult};
+use super::{CommandError, CommandResult, obj};
 use crate::daemon::root::{Root, SubscriptionSpec};
 use crate::daemon::session::Session;
 use crate::daemon::state::DaemonState;

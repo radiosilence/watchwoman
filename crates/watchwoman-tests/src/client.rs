@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
-use watchwoman_protocol::{json, Value};
+use watchwoman_protocol::{Value, json};
 
 /// Minimal JSON-speaking client used by tests.
 pub struct Client {

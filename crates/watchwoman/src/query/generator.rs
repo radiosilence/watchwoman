@@ -24,9 +24,9 @@ pub struct PathSpec {
 
 impl Generators {
     pub fn from_spec(spec: &indexmap::IndexMap<String, Value>) -> Result<Self, CommandError> {
-        let mut gen = Self::default();
+        let mut generators = Self::default();
         if let Some(v) = spec.get("suffix") {
-            gen.suffix = Some(
+            generators.suffix = Some(
                 as_string_list(v)?
                     .into_iter()
                     .map(|s| s.to_ascii_lowercase())
@@ -44,7 +44,7 @@ impl Generators {
                     .compile_matcher();
                 matchers.push(glob);
             }
-            gen.glob = Some(matchers);
+            generators.glob = Some(matchers);
         }
         if let Some(v) = spec.get("path") {
             let arr = v
@@ -71,18 +71,18 @@ impl Generators {
                     _ => {
                         return Err(CommandError::BadArgs(
                             "`path` entries must be strings or objects".into(),
-                        ))
+                        ));
                     }
                 }
             }
-            gen.paths = Some(specs);
+            generators.paths = Some(specs);
         }
-        if let Some(v) = spec.get("since") {
-            if let Some(s) = v.as_str() {
-                gen.since = Some(ClockSpec::parse(s));
-            }
+        if let Some(v) = spec.get("since")
+            && let Some(s) = v.as_str()
+        {
+            generators.since = Some(ClockSpec::parse(s));
         }
-        Ok(gen)
+        Ok(generators)
     }
 
     pub fn accept(&self, rel: &Path) -> bool {
@@ -95,15 +95,15 @@ impl Generators {
                 return false;
             }
         }
-        if let Some(globs) = &self.glob {
-            if !globs.iter().any(|g| g.is_match(rel)) {
-                return false;
-            }
+        if let Some(globs) = &self.glob
+            && !globs.iter().any(|g| g.is_match(rel))
+        {
+            return false;
         }
-        if let Some(paths) = &self.paths {
-            if !paths.iter().any(|spec| accept_path(rel, spec)) {
-                return false;
-            }
+        if let Some(paths) = &self.paths
+            && !paths.iter().any(|spec| accept_path(rel, spec))
+        {
+            return false;
         }
         true
     }

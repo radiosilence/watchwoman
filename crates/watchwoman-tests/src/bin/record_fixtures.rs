@@ -20,7 +20,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use watchwoman_protocol::{bser, json, Encoding, Value};
+use watchwoman_protocol::{Encoding, Value, bser, json};
 use watchwoman_tests::{Harness, Scratch, TargetBinary};
 
 struct Scenario {

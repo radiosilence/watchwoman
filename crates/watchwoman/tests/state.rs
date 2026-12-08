@@ -27,9 +27,11 @@ fn state_enter_and_leave_round_trip() {
             ],
         )
         .unwrap();
-    assert!(enter
-        .as_object()
-        .is_some_and(|o| o.contains_key("state-enter")));
+    assert!(
+        enter
+            .as_object()
+            .is_some_and(|o| o.contains_key("state-enter"))
+    );
 
     let leave = c
         .call(
@@ -37,7 +39,9 @@ fn state_enter_and_leave_round_trip() {
             [root, obj(&[("name", Value::String("build".into()))])],
         )
         .unwrap();
-    assert!(leave
-        .as_object()
-        .is_some_and(|o| o.contains_key("state-leave")));
+    assert!(
+        leave
+            .as_object()
+            .is_some_and(|o| o.contains_key("state-leave"))
+    );
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use watchwoman_protocol::{json, Value};
+use watchwoman_protocol::{Value, json};
 
 #[derive(Debug, Parser)]
 #[command(

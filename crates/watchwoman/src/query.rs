@@ -8,4 +8,4 @@ pub mod run;
 pub use expr::Expr;
 pub use field::Field;
 pub use generator::Generators;
-pub use run::{parse_spec, run, QueryResult, QuerySpec};
+pub use run::{QueryResult, QuerySpec, parse_spec, run};

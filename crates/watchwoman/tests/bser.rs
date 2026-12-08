@@ -8,7 +8,7 @@ use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use watchwoman_protocol::{bser, Encoding, Value};
+use watchwoman_protocol::{Encoding, Value, bser};
 use watchwoman_tests::{Harness, Scratch};
 
 fn open(sock: &std::path::Path) -> UnixStream {

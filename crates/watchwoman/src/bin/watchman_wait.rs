@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use clap::Parser;
 use indexmap::IndexMap;
-use watchwoman_protocol::{json, Value};
+use watchwoman_protocol::{Value, json};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -174,14 +174,14 @@ fn run() -> anyhow::Result<()> {
                 }
             }
             Err(e) => {
-                if let Some(io) = e.downcast_ref::<std::io::Error>() {
-                    if matches!(
+                if let Some(io) = e.downcast_ref::<std::io::Error>()
+                    && matches!(
                         io.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) {
-                        // Timeout reached; graceful exit.
-                        return Ok(());
-                    }
+                    )
+                {
+                    // Timeout reached; graceful exit.
+                    return Ok(());
                 }
                 return Err(e);
             }
