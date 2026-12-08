@@ -86,20 +86,20 @@ impl ClockSpec {
     pub fn parse(s: &str) -> Self {
         if let Some(rest) = s.strip_prefix("c:") {
             let parts: Vec<&str> = rest.split(':').collect();
-            if parts.len() == 4 {
-                if let (Ok(start_time), Ok(pid), Ok(root_number), Ok(tick)) = (
+            if parts.len() == 4
+                && let (Ok(start_time), Ok(pid), Ok(root_number), Ok(tick)) = (
                     parts[0].parse::<u64>(),
                     parts[1].parse::<u32>(),
                     parts[2].parse::<u64>(),
                     parts[3].parse::<u64>(),
-                ) {
-                    return ClockSpec::Full {
-                        start_time,
-                        pid,
-                        root_number,
-                        tick,
-                    };
-                }
+                )
+            {
+                return ClockSpec::Full {
+                    start_time,
+                    pid,
+                    root_number,
+                    tick,
+                };
             }
             return ClockSpec::Epoch;
         }

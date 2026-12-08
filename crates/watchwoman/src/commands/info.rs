@@ -143,24 +143,24 @@ pub fn get_pid() -> CommandResult {
 pub fn version(args: &[Value]) -> CommandResult {
     let mut caps = IndexMap::new();
     let mut error: Option<String> = None;
-    if let Some(spec) = args.first() {
-        if let Some(obj) = spec.as_object() {
-            if let Some(required) = obj.get("required").and_then(Value::as_array) {
-                for c in required {
-                    if let Some(name) = c.as_str() {
-                        let have = has_capability(name);
-                        caps.insert(name.to_owned(), Value::Bool(have));
-                        if !have && error.is_none() {
-                            error = Some(format!("required capability `{name}` is not supported"));
-                        }
+    if let Some(spec) = args.first()
+        && let Some(obj) = spec.as_object()
+    {
+        if let Some(required) = obj.get("required").and_then(Value::as_array) {
+            for c in required {
+                if let Some(name) = c.as_str() {
+                    let have = has_capability(name);
+                    caps.insert(name.to_owned(), Value::Bool(have));
+                    if !have && error.is_none() {
+                        error = Some(format!("required capability `{name}` is not supported"));
                     }
                 }
             }
-            if let Some(optional) = obj.get("optional").and_then(Value::as_array) {
-                for c in optional {
-                    if let Some(name) = c.as_str() {
-                        caps.insert(name.to_owned(), Value::Bool(has_capability(name)));
-                    }
+        }
+        if let Some(optional) = obj.get("optional").and_then(Value::as_array) {
+            for c in optional {
+                if let Some(name) = c.as_str() {
+                    caps.insert(name.to_owned(), Value::Bool(has_capability(name)));
                 }
             }
         }
@@ -198,10 +198,10 @@ pub fn get_config(args: &[Value]) -> CommandResult {
     // those contents verbatim. Otherwise return an empty config.
     if let Some(path) = args.first().and_then(Value::as_str) {
         let file = std::path::PathBuf::from(path).join(".watchmanconfig");
-        if let Ok(bytes) = std::fs::read(&file) {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                return Ok(obj([("config", json_to_value(v))]));
-            }
+        if let Ok(bytes) = std::fs::read(&file)
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        {
+            return Ok(obj([("config", json_to_value(v))]));
         }
     }
     Ok(obj([("config", Value::Object(IndexMap::new()))]))

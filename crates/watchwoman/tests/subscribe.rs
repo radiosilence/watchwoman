@@ -48,11 +48,11 @@ fn subscribe_emits_changes() {
         {
             for f in files {
                 // `fields:["name"]` returns bare strings per watchman's shortcut.
-                if let Some(name) = f.as_str() {
-                    if name == "new.txt" {
-                        got_name = true;
-                        break;
-                    }
+                if let Some(name) = f.as_str()
+                    && name == "new.txt"
+                {
+                    got_name = true;
+                    break;
                 }
             }
             if got_name {

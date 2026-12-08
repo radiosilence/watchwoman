@@ -38,10 +38,10 @@ pub fn resolve(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
 
 fn whoami() -> anyhow::Result<String> {
     // Prefer $USER so tests can override it cleanly without setuid weirdness.
-    if let Ok(u) = std::env::var("USER") {
-        if !u.is_empty() {
-            return Ok(u);
-        }
+    if let Ok(u) = std::env::var("USER")
+        && !u.is_empty()
+    {
+        return Ok(u);
     }
     let uid = nix::unistd::geteuid();
     let user = nix::unistd::User::from_uid(uid)

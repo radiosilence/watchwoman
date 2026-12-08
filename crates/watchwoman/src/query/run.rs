@@ -147,19 +147,19 @@ pub fn run(root: &Arc<Root>, spec: &QuerySpec) -> QueryResult {
 
     if !(is_fresh_instance && spec.empty_on_fresh_instance) {
         for (rel, entry) in tree.iter() {
-            if let Some(t) = since_tick {
-                if entry.oclock <= t {
-                    continue;
-                }
+            if let Some(t) = since_tick
+                && entry.oclock <= t
+            {
+                continue;
             }
             // Watchman writes `.watchman-cookie-*` files in watched
             // roots to synchronize kernel events and strips them from
             // query results.  If some other watchman-compatible client
             // wrote cookies into our tree, hide them for parity.
-            if let Some(name) = rel.file_name() {
-                if name.to_string_lossy().starts_with(".watchman-cookie-") {
-                    continue;
-                }
+            if let Some(name) = rel.file_name()
+                && name.to_string_lossy().starts_with(".watchman-cookie-")
+            {
+                continue;
             }
             if !include_dirs && entry.kind == crate::daemon::tree::FileKind::Dir {
                 continue;
@@ -178,10 +178,11 @@ pub fn run(root: &Arc<Root>, spec: &QuerySpec) -> QueryResult {
             if !spec.generators.accept(display_rel) {
                 continue;
             }
-            if let Some(allowed) = &scm_allowed {
-                if !allowed.contains(rel) && !allowed.contains(display_rel) {
-                    continue;
-                }
+            if let Some(allowed) = &scm_allowed
+                && !allowed.contains(rel)
+                && !allowed.contains(display_rel)
+            {
+                continue;
             }
             let ctx = expr::EvalCtx {
                 clock: &root.clock,

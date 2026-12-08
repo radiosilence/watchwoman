@@ -397,12 +397,12 @@ pub fn run() -> anyhow::Result<ExitCode> {
     let sock_path = sock::resolve(cli.sockname.as_deref())?;
     tracing::debug!(?sock_path, "resolved socket path");
 
-    if let Some(pidfile) = cli.pidfile.as_deref() {
-        if matches!(cli.command, Some(Command::ForegroundDaemon)) {
-            // Best-effort — not the source of truth, just there for
-            // monitor scripts that expect a pidfile from watchman.
-            let _ = std::fs::write(pidfile, format!("{}\n", std::process::id()));
-        }
+    if let Some(pidfile) = cli.pidfile.as_deref()
+        && matches!(cli.command, Some(Command::ForegroundDaemon))
+    {
+        // Best-effort — not the source of truth, just there for
+        // monitor scripts that expect a pidfile from watchman.
+        let _ = std::fs::write(pidfile, format!("{}\n", std::process::id()));
     }
 
     // `-j` / `--json-command` reads the PDU from stdin and skips

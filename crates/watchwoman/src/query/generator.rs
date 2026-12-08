@@ -77,10 +77,10 @@ impl Generators {
             }
             generators.paths = Some(specs);
         }
-        if let Some(v) = spec.get("since") {
-            if let Some(s) = v.as_str() {
-                generators.since = Some(ClockSpec::parse(s));
-            }
+        if let Some(v) = spec.get("since")
+            && let Some(s) = v.as_str()
+        {
+            generators.since = Some(ClockSpec::parse(s));
         }
         Ok(generators)
     }
@@ -95,15 +95,15 @@ impl Generators {
                 return false;
             }
         }
-        if let Some(globs) = &self.glob {
-            if !globs.iter().any(|g| g.is_match(rel)) {
-                return false;
-            }
+        if let Some(globs) = &self.glob
+            && !globs.iter().any(|g| g.is_match(rel))
+        {
+            return false;
         }
-        if let Some(paths) = &self.paths {
-            if !paths.iter().any(|spec| accept_path(rel, spec)) {
-                return false;
-            }
+        if let Some(paths) = &self.paths
+            && !paths.iter().any(|spec| accept_path(rel, spec))
+        {
+            return false;
         }
         true
     }
