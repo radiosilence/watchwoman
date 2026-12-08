@@ -657,7 +657,7 @@ fn current_rss_bytes() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 fn page_size_bytes() -> Option<u64> {
-    extern "C" {
+    unsafe extern "C" {
         fn getpagesize() -> i32;
     }
     // SAFETY: getpagesize() is a leaf syscall wrapper; no preconditions.
