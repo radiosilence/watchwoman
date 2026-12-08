@@ -1,0 +1,1 @@
+- **Cargo dependencies updated.** `cargo update` moves 8 crate(s) to their newest releases: `block-buffer`, `borsh`, `borsh-derive`, `getrandom`, `memchr`, `r-efi`, `serde_json`, `signal-hook-registry`.
