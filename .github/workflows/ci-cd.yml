@@ -54,9 +54,8 @@ jobs:
       pull-requests: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
-      arm: ${{ steps.filter.outputs.arm }}
       macos: ${{ steps.filter.outputs.macos }}
-      package: ${{ steps.filter.outputs.package }}
+      build: ${{ steps.filter.outputs.build }}
       workflows: ${{ steps.filter.outputs.workflows }}
       release: ${{ steps.filter.outputs.release }}
       version: ${{ steps.filter.outputs.version }}
@@ -86,17 +85,16 @@ jobs:
         # rust-toolchain actions and runs cargo directly.
         #
         # Domains:
-        #   rust     anything cargo compiles or that decides how; the x86_64
-        #            Linux jobs.
-        #   arm      what the arm64 Linux builds see that x86_64 does not.
-        #   macos    what the macOS runner sees that Linux does not.
-        #   package  how the release tarballs are assembled.
+        #   rust     anything cargo compiles or that decides how; clippy and
+        #            the tests on Linux.
+        #   build    the same, off pull requests: the Linux tarballs.
+        #   macos    the same, off pull requests: the macOS job.
         #
         # Steps run under `bash -e`, where grep finding nothing is a failing
         # command rather than an answer, so every question is asked in a
         # condition, and each grep reads a captured list rather than a pipe.
         run: |
-          rust=true arm=true macos=true package=true workflows=true release=false
+          rust=true workflows=true release=false
           version_of() { sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
           # A pull request merged or closed as its run was created: the
           # cancelling workflow can look before this run is listed, and the
@@ -160,87 +158,39 @@ jobs:
           # only for the workflow lint: a full run for every CI edit buys nothing
           # main's own run does not catch.
           github='|^\.github/'; [ "${{ github.event_name }}" != pull_request ] || github=
-          # Changed files of the given extensions that mention a pattern.
-          mentions() {
-            local f
-            while read -r f; do
-              if [ -f "$f" ] && grep -qE "$2" "$f"; then return 0; fi
-            done < <(grep -E "\.($1)\$" <<<"$files" || true)
-            return 1
-          }
           if [ "$state" != "OPEN" ]; then
             echo "pull request #$PR is no longer open -- skipping everything"
-            rust=false arm=false macos=false package=false workflows=false release=false
+            rust=false workflows=false release=false
           elif [ "$EVENT" != "workflow_dispatch" ] && [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
             echo "changes since $(git rev-parse --short "$base"):"
             printf '%s\n' "$files" | sed 's/^/  /'
-            # Cargo.lock is shared by every platform; on a pull request it
-            # counts for the scarce runners only when the change reaches a
-            # package they alone compile. Unanswerable, it counts. A push
-            # runs every platform for any Rust change, so it does not ask.
-            lock_macos=false lock_arm=false
-            if [ "$EVENT" = "pull_request" ]; then
-              reach=$(python3 .github/scripts/lock_reach.py "$base" HEAD) || reach=$'macos=true\narm=true'
-              eval "$(printf '%s\n' "$reach" | sed 's/^/lock_/')"
-            fi
-
             touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^mise-tasks/package$'"$github" || rust=false
-            touches '^mise-tasks/package$'"$github" || package=false
             touches '^\.github/(workflows|actions)/' || workflows=false
-
-            # The arm64 runners are few. A pull request takes them only for
-            # code that names an architecture, or a lock change that reaches
-            # a package only arm64 compiles.
-            arm=false
-            if [ "$lock_arm" = true ] || touches '^\.cargo/|^rust-toolchain'"$github" \
-              || mentions 'rs|toml' 'target_arch'; then
-              arm=true
-            fi
-
-            # The macOS runners are fewer still. A pull request takes one only
-            # for what Linux cannot check: the FSEvents watcher and the daemon
-            # around it, jemalloc, the macOS-only CLI and capability code, the
-            # integration tests that drive the watcher, the manifests and
-            # toolchain, a lock change reaching a macOS-only package, and a
-            # Rust file holding `target_os = "macos"`, so new Apple-only code
-            # is caught without editing this list.
-            macos=false
-            if [ "$lock_macos" = true ] \
-              || touches '^crates/watchwoman/src/(daemon/|cli\.rs$|lib\.rs$|commands/(info|watch|debug)\.rs$)|^crates/watchwoman/tests/|^crates/watchwoman-tests/|(^|/)Cargo\.toml$|(^|/)build\.rs$|^\.cargo/|^rust-toolchain|^mise-tasks/package$'"$github" \
-              || mentions 'rs' 'target_os = "macos"'; then
-              macos=true
-            fi
-
-            # Main checks every platform for any Rust change, catching what a
-            # pull request let through on the x86_64 checks alone, and keeps
-            # each platform's cache current for the pull requests after it.
-            if [ "$EVENT" = "push" ]; then
-              arm=$rust macos=$rust
-            fi
           fi
-          # A release builds every platform. A release pull request runs every
-          # check. The release push skips the macOS checks only when its
-          # diff is the release commit alone, which its pull request checked;
-          # commits merged since the last passing run, whose own runs it may
-          # have cancelled, still get them. A manual run retries a release of
-          # a commit already checked.
-          if [ "$release" = true ]; then
-            rust=true arm=true package=true
-            case "$EVENT" in
-              pull_request) macos=true ;;
-              push)
-                if [ -n "$base" ] && [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD^1)" ]; then
-                  macos=false
-                fi
-                ;;
-              *) macos=false ;;
-            esac
+          # A pull request, a release's included, runs the checks on x86_64
+          # Linux and builds nothing. Main builds every platform and runs the
+          # macOS checks for any Rust change; what breaks only there is fixed
+          # forward.
+          #
+          # A release builds every platform. Its push skips the macOS checks
+          # only when its diff is the release commit alone, the commit before
+          # having passed them; commits merged since the last passing run,
+          # whose own runs it may have cancelled, still get them. A manual
+          # run retries a release of a commit already checked.
+          if [ "$release" = true ]; then rust=true; fi
+          build=$rust macos=$rust
+          if [ "$EVENT" = "pull_request" ]; then
+            build=false macos=false
+          elif [ "$release" = true ]; then
+            if [ "$EVENT" != push ] \
+              || { [ -n "$base" ] && [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD^1)" ]; }; then
+              macos=false
+            fi
           fi
           {
             echo "rust=$rust"
-            echo "arm=$arm"
             echo "macos=$macos"
-            echo "package=$package"
+            echo "build=$build"
             echo "workflows=$workflows"
             echo "release=$release"
             echo "version=$version"
@@ -374,10 +324,10 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --all-features
 
-  # The Linux release tarballs, built on every change to what they contain so
-  # a musl break fails the pull request rather than the release. The release
+  # The Linux release tarballs, built on every push to main that changes what
+  # they contain, so a musl break shows before the release. The release
   # attaches these artifacts as they are; nothing is rebuilt. Pinned runners,
-  # so a release is built where its pull request was.
+  # so a release is built where the pushes before it were.
   #
   # Windows is absent: watchwoman is built on unix sockets and nix-flavoured
   # syscalls (setsid, inotify/FSEvents, passwd lookup). A Windows port needs
@@ -386,7 +336,7 @@ jobs:
     name: Build ${{ matrix.platform }}
     runs-on: ubuntu-24.04
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.build == 'true'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -421,14 +371,12 @@ jobs:
           path: dist/*.tar.gz*
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 7 }}
 
-  # The same for arm64, on the scarcer arm runners: on a pull request only
-  # when `changes` finds something x86_64 cannot check, on main for any Rust
-  # change, and always for a release.
+  # The same for arm64, on arm runners.
   build-arm:
     name: Build ${{ matrix.platform }}
     runs-on: ubuntu-24.04-arm
     needs: changes
-    if: needs.changes.outputs.arm == 'true'
+    if: needs.changes.outputs.build == 'true'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -462,19 +410,14 @@ jobs:
 
   # The account's few macOS runners are shared by every repository, so macOS
   # takes one job over one target directory and one cache: clippy and the
-  # tests, each run however the other went. A release pull request, or one
-  # changing how tarballs are packaged, also builds and packages the release
-  # unsigned, so a packaging break shows before it merges. Intel macOS is not
-  # built.
+  # tests, each run however the other went. Never on a pull request. Intel
+  # macOS is not built.
   macos:
     name: macOS
     runs-on: macos-latest
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     timeout-minutes: 60
-    env:
-      TARGET: aarch64-apple-darwin
-      PACKAGE: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.release == 'true' || needs.changes.outputs.package == 'true') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
@@ -497,12 +440,6 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --all-features
-      - name: Build
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' && env.PACKAGE == 'true' }}
-        run: cargo build --release --locked --target "$TARGET" --bins -p watchwoman
-      - name: Package
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' && env.PACKAGE == 'true' }}
-        run: mise-tasks/package "$TARGET"
 
   # The one status the ruleset requires. Skipped jobs are domains the change
   # does not touch and pass; anything failed or cancelled fails it.
