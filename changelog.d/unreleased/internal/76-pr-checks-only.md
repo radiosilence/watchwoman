@@ -1,0 +1,1 @@
+- **Pull requests run the checks on Linux and build nothing.** The macOS checks and the release tarballs run on main for any Rust change, and the rules that decided which pull requests took a macOS or arm64 runner are gone.
