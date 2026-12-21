@@ -20,72 +20,67 @@ use super::root::{PathChange, Root, WatchIgnores, WatcherCommand};
 const SETTLE: Duration = Duration::from_millis(5);
 const MAX_BATCH: usize = 1024;
 
-/// Start the watch for `root`.
+/// A live kernel-side watch and the events it has delivered so far.
+///
+/// Dropping it is what unregisters the watch.
+pub struct Registration {
+    watcher: RecommendedWatcher,
+    events: mpsc::UnboundedReceiver<notify::Result<Event>>,
+}
+
+/// Register the kernel-side watch for `path`.
+///
+/// Blocks until the inotify / fsevents registration is in place, which
+/// on Linux means walking the whole tree, so call it from a thread that
+/// may block.  Anything that touches the tree once this returns produces
+/// an event, buffered until [`spawn`] starts applying them.  Crawling
+/// after this and before `spawn` therefore leaves no window in which a
+/// write is missed by both.
+pub fn register(path: &Path) -> anyhow::Result<Registration> {
+    let (event_tx, events) = mpsc::unbounded_channel::<notify::Result<Event>>();
+    let mut watcher = RecommendedWatcher::new(
+        move |res: notify::Result<Event>| {
+            // inotify reports every directory the initial crawl opens;
+            // discarded here so they are never buffered.
+            if !res.as_ref().is_ok_and(is_read_access) {
+                let _ = event_tx.send(res);
+            }
+        },
+        notify::Config::default().with_follow_symlinks(false),
+    )
+    .inspect_err(|e| tracing::warn!(?e, "failed to create watcher"))
+    .map_err(anyhow::Error::msg)?;
+    watcher
+        .watch(path, RecursiveMode::Recursive)
+        .inspect_err(|e| tracing::warn!(?e, "failed to watch root"))
+        .map_err(anyhow::Error::msg)?;
+    Ok(Registration { watcher, events })
+}
+
+/// Opening or reading a file changes nothing; a close after writing is
+/// the one access event that marks new contents.
+fn is_read_access(event: &Event) -> bool {
+    matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write))
+}
+
+/// Apply `registration`'s events to `root`, buffered ones first, until
+/// the root is dropped.
 ///
 /// Takes `&Arc` rather than an owned one on purpose: nothing spawned
 /// here may hold a strong reference.  `Root`'s `Drop` is what tells
-/// these tasks to stop, so a strong `Arc` in the event loop would keep
+/// this task to stop, so a strong `Arc` in the event loop would keep
 /// the root — and its entire file tree arena — alive for the life of
 /// the daemon, waiting for a shutdown that can't be sent until it lets
 /// go.  Every root watched would leak its full index.
 pub fn spawn(
     root: &Arc<Root>,
+    registration: Registration,
     mut cmd_rx: mpsc::UnboundedReceiver<WatcherCommand>,
-) -> anyhow::Result<()> {
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<notify::Result<Event>>();
-
-    let root_path = root.path.clone();
-    // Synchronous rendezvous so `register_root` can't return — and
-    // `watch-project` can't ack the client — until the kernel-side
-    // inotify / fsevents registration is actually live.  Without this
-    // a fast `write()` immediately after `watch-project` would land
-    // before the watch was attached and the event would be silently
-    // dropped.  Saw it as a 10–15 % flake on the trigger integration
-    // test before this barrier went in.
-    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(0);
-    // Shutdown path for the blocking thread below.  `JoinHandle::abort`
-    // is useless here: a `spawn_blocking` task that has already started
-    // never observes cancellation, so aborting left the thread parked
-    // forever holding a live fsevents/inotify registration — one leaked
-    // thread and one leaked kernel watch per root.
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    tokio::task::spawn_blocking(move || {
-        let mut watcher: RecommendedWatcher = match RecommendedWatcher::new(
-            move |res| {
-                let _ = event_tx.send(res);
-            },
-            notify::Config::default().with_follow_symlinks(false),
-        ) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::warn!(?e, "failed to create watcher");
-                let _ = ready_tx.send(Err(e.to_string()));
-                return;
-            }
-        };
-        if let Err(e) = watcher.watch(&root_path, RecursiveMode::Recursive) {
-            tracing::warn!(?e, "failed to watch root");
-            let _ = ready_tx.send(Err(e.to_string()));
-            return;
-        }
-        // Signal ready *after* `watch()` returns: at this point
-        // inotify/fsevents has the kernel registration in place, so
-        // anything that touches the tree from now on will produce an
-        // event.  Closing the sender on early-failure paths above
-        // unblocks the caller too — they'll proceed without a working
-        // watcher, the warn above being the only signal, which
-        // matches the previous behaviour.
-        let _ = ready_tx.send(Ok(()));
-        // Hold the watcher alive until the event loop is done with it.
-        // Returning from here drops `watcher`, which is what actually
-        // unregisters the kernel-side watch.
-        let _ = stop_rx.recv();
-    });
-    // Block until the watcher is registered.  The blocking task above
-    // runs on tokio's blocking-thread pool, so this doesn't deadlock
-    // the runtime even when called from an async handler.
-    ready_rx.recv()?.map_err(anyhow::Error::msg)?;
-
+) {
+    let Registration {
+        watcher,
+        events: mut event_rx,
+    } = registration;
     let root_for_events = Arc::downgrade(root);
     tokio::spawn(async move {
         let mut jj_scope = JjScope::default();
@@ -122,11 +117,14 @@ pub fn spawn(
                 }
             }
         }
-        // Releases the blocking thread, dropping the notify watcher
-        // with it.
-        drop(stop_tx);
+        // This task owns the watcher, so the kernel watch ends with the
+        // loop.  Parking a `spawn_blocking` thread on it instead would
+        // take a slot per root from the pool commands run on, and leak
+        // thread and watch unless told to stop, because a blocking task
+        // that has started never observes cancellation.  Unregistering
+        // can join notify's own thread, so that step alone runs there.
+        tokio::task::spawn_blocking(move || drop(watcher));
     });
-    Ok(())
 }
 
 fn collect_event(
@@ -150,12 +148,6 @@ fn collect_event(
     if event.need_rescan() && root.invalidate_jj_events() {
         jj_scope.clear();
         out.clear();
-        return;
-    }
-    // Opening or reading a file changes nothing; a close after writing is
-    // the one access event that marks new contents.
-    if matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write))
-    {
         return;
     }
     for abs in &event.paths {

@@ -1,0 +1,1 @@
+- **Watching several hundred roots no longer hangs the daemon.** Each root kept one of the 512 threads that commands run on for as long as it was watched, so once they were used up the next `watch-project`, and every request after it, waited forever.

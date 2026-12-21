@@ -1,0 +1,1 @@
+- **Changes made while a root is being registered are no longer lost.** The OS watch is in place before the initial crawl, and the events it delivers meanwhile are applied once the index is seeded. Previously a file saved between the two kept its old metadata and was missing from later `since` queries.

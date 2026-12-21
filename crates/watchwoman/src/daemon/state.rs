@@ -147,6 +147,10 @@ impl DaemonState {
             config.jj_events,
         ));
 
+        // Watch before crawling: a write during either step is then seen
+        // by the crawl, or buffered as an event and applied after it.
+        let registration = watcher::register(&path)?;
+
         // Seed the tree synchronously so the first query from the caller
         // sees a populated root — otherwise tools that watch-and-query in
         // the same breath (jest, metro, hg) race the initial scan.
@@ -176,7 +180,7 @@ impl DaemonState {
             );
         }
 
-        watcher::spawn(&root, cmd_rx)?;
+        watcher::spawn(&root, registration, cmd_rx);
         self.roots.insert(path.clone(), root.clone());
 
         Ok(root)
@@ -195,5 +199,114 @@ impl DaemonState {
             }
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::time::Duration;
+
+    use watchwoman_tests::Scratch;
+
+    use super::*;
+    use crate::daemon::root::path_slug;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    fn runtime(max_blocking_threads: usize) -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .max_blocking_threads(max_blocking_threads)
+            .build()
+            .unwrap()
+    }
+
+    /// `register_root` reads the persisted triggers after the crawl, so a
+    /// FIFO in their place holds it there while a file is written.
+    fn write_during_registration_is_indexed(jj_events: bool) {
+        let state_dir = Scratch::new().unwrap();
+        let scratch = Scratch::new().unwrap();
+        scratch.write("sub/before.txt", b"x").unwrap();
+        if jj_events {
+            scratch.write(".jj/marker", b"").unwrap();
+        }
+        let triggers = state_dir
+            .path()
+            .join("roots")
+            .join(path_slug(scratch.path()));
+        std::fs::create_dir_all(&triggers).unwrap();
+        let fifo = triggers.join("triggers.json");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
+        let path = scratch.path().to_path_buf();
+        let rt = runtime(8);
+        rt.block_on(async {
+            let registering = tokio::task::spawn_blocking(move || state.register_root(path));
+            // Opening for write returns once the reader has opened it too.
+            let mut gate = tokio::time::timeout(
+                TIMEOUT,
+                tokio::task::spawn_blocking(move || {
+                    std::fs::OpenOptions::new().write(true).open(fifo)
+                }),
+            )
+            .await
+            .expect("registration never read the persisted triggers")
+            .unwrap()
+            .unwrap();
+            scratch.write("sub/during.txt", b"x").unwrap();
+            gate.write_all(b"[]").unwrap();
+            drop(gate);
+
+            let root = registering.await.unwrap().unwrap();
+            assert_eq!(root.is_jj_events(), jj_events);
+            if !jj_events {
+                assert!(root.tree.read().contains(Path::new("sub/before.txt")));
+            }
+            tokio::time::timeout(TIMEOUT, async {
+                while !root.tree.read().contains(Path::new("sub/during.txt")) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("a write made during registration was never indexed");
+        });
+        rt.shutdown_background();
+    }
+
+    #[test]
+    fn write_during_registration_is_indexed_in_full_mode() {
+        write_during_registration_is_indexed(false);
+    }
+
+    #[test]
+    fn write_during_registration_is_indexed_in_jj_mode() {
+        write_during_registration_is_indexed(true);
+    }
+
+    #[test]
+    fn live_roots_hold_no_blocking_threads() {
+        let state_dir = Scratch::new().unwrap();
+        let scratches: Vec<_> = (0..4).map(|_| Scratch::new().unwrap()).collect();
+        let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
+        let rt = runtime(2);
+        let registered = rt.block_on(tokio::time::timeout(TIMEOUT, async {
+            for scratch in &scratches {
+                let state = state.clone();
+                let path = scratch.path().to_path_buf();
+                tokio::task::spawn_blocking(move || state.register_root(path).map(drop))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        }));
+        // A blocked pool thread would hang an ordinary runtime drop.
+        rt.shutdown_background();
+        registered.expect("live roots exhausted the blocking pool");
     }
 }
