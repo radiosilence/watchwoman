@@ -182,30 +182,24 @@ fn collect_event(
             out.clear();
             continue;
         }
-        match event.kind {
-            EventKind::Remove(_) => {
-                out.push(PathChange::Remove { rel });
-            }
-            _ => {
-                let Ok(metadata) = std::fs::symlink_metadata(abs) else {
-                    // File disappeared before we could stat — treat as removal.
-                    out.push(PathChange::Remove { rel });
-                    continue;
-                };
-                let symlink_target = if metadata.is_symlink() {
-                    std::fs::read_link(abs)
-                        .ok()
-                        .map(|p| p.to_string_lossy().into_owned())
-                } else {
-                    None
-                };
-                out.push(PathChange::Upsert {
-                    rel,
-                    metadata,
-                    symlink_target,
-                });
-            }
-        }
+        // The disk decides, whatever the event says: a removal may be
+        // older than the crawl, or merged with the path's recreation.
+        let Ok(metadata) = std::fs::symlink_metadata(abs) else {
+            out.push(PathChange::Remove { rel });
+            continue;
+        };
+        let symlink_target = if metadata.is_symlink() {
+            std::fs::read_link(abs)
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        out.push(PathChange::Upsert {
+            rel,
+            metadata,
+            symlink_target,
+        });
     }
 }
 
@@ -325,4 +319,44 @@ pub(crate) fn load_watchman_config(root: &std::path::Path) -> WatchConfig {
             .collect();
     }
     WatchConfig { ignores, jj_events }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicU64;
+
+    use notify::event::RemoveKind;
+    use watchwoman_tests::Scratch;
+
+    use super::*;
+
+    #[test]
+    fn removal_of_a_path_that_exists_keeps_it() {
+        let scratch = Scratch::new().unwrap();
+        let recreated = scratch.write("recreated.txt", b"x").unwrap();
+        let gone = scratch.path().join("gone.txt");
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let root = Root::new(
+            scratch.path().to_path_buf(),
+            1,
+            Arc::new(AtomicU64::new(1)),
+            cmd_tx,
+            None,
+            WatchIgnores::default(),
+            false,
+        );
+        let event = Event::new(EventKind::Remove(RemoveKind::File))
+            .add_path(recreated)
+            .add_path(gone);
+        let mut batch = Vec::new();
+        collect_event(&root, Ok(event), &mut batch, &mut JjScope::default(), false);
+        assert!(
+            matches!(
+                batch.as_slice(),
+                [PathChange::Upsert { rel: kept, .. }, PathChange::Remove { rel: removed }]
+                    if kept == Path::new("recreated.txt") && removed == Path::new("gone.txt")
+            ),
+            "{batch:?}"
+        );
+    }
 }
