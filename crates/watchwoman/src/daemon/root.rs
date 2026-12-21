@@ -517,7 +517,7 @@ fn unix_now() -> u64 {
 }
 
 /// Stable directory slug for a root path — ASCII-safe, no slashes.
-fn path_slug(p: &std::path::Path) -> String {
+pub(super) fn path_slug(p: &std::path::Path) -> String {
     let s = p.to_string_lossy();
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
