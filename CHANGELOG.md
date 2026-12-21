@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.7
+
+### Fixed
+
+- **Watching several hundred roots no longer hangs the daemon.** Each root kept one of the 512 threads that commands run on for as long as it was watched, so once they were used up the next `watch-project`, and every request after it, waited forever.
+- **Changes made while a root is being registered are no longer lost.** The OS watch is in place before the initial crawl, and the events it delivers meanwhile are applied once the index is seeded. Previously a file saved between the two kept its old metadata and was missing from later `since` queries.
+
+### Internal
+
+- **Shared release tasks.** `changelog`, `release` and a new `unreleased` (what is waiting to be released; exit 1 when nothing is) come from radiosilence/repo-tools at a pinned commit, in place of copies that had drifted.
+- **Shared tasks from repo-tools' main.** `changelog`, `unreleased`, `release`, `fmt`, `audit` and `setup:hooks` come from radiosilence/repo-tools as a whole directory, so new shared tasks arrive without a change here; a task of the same name here still wins.
+- **Pull requests run the checks on Linux and build nothing.** The macOS checks and the release tarballs run on main for any Rust change, and the rules that decided which pull requests took a macOS or arm64 runner are gone.
+
 ## 0.8.6
 
 ### Internal
