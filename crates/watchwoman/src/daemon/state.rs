@@ -295,16 +295,19 @@ mod tests {
         let scratches: Vec<_> = (0..4).map(|_| Scratch::new().unwrap()).collect();
         let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
         let rt = runtime(2);
-        let registered = rt.block_on(tokio::time::timeout(TIMEOUT, async {
-            for scratch in &scratches {
-                let state = state.clone();
-                let path = scratch.path().to_path_buf();
-                tokio::task::spawn_blocking(move || state.register_root(path).map(drop))
-                    .await
-                    .unwrap()
-                    .unwrap();
-            }
-        }));
+        let registered = rt.block_on(async {
+            tokio::time::timeout(TIMEOUT, async {
+                for scratch in &scratches {
+                    let state = state.clone();
+                    let path = scratch.path().to_path_buf();
+                    tokio::task::spawn_blocking(move || state.register_root(path).map(drop))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                }
+            })
+            .await
+        });
         // A blocked pool thread would hang an ordinary runtime drop.
         rt.shutdown_background();
         registered.expect("live roots exhausted the blocking pool");
