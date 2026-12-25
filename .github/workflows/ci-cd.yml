@@ -561,6 +561,9 @@ jobs:
     timeout-minutes: 30
     needs: [changes, check-version, build, build-arm, macos-release]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.build-arm.result == 'success' && needs.macos-release.result == 'success' && needs.check-version.result == 'success' }}
+    # crates.io trusts this environment, which only main may use. Without it a
+    # branch could edit this workflow and publish an unreviewed version.
+    environment: crates-io
     permissions:
       contents: read
       id-token: write
