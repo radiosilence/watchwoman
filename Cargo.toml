@@ -43,7 +43,7 @@ parking_lot = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 directories = "6"
-nix = { version = "0.31", features = ["fs", "user", "signal", "resource"] }
+nix = { version = "0.32", features = ["fs", "user", "signal", "resource"] }
 tempfile = "3"
 sha1 = "0.11"
 bumpalo = { version = "3", features = ["allocator-api2", "collections"] }
