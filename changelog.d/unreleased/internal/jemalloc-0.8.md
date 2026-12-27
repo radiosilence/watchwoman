@@ -1,0 +1,1 @@
+- **jemalloc 5.4.** `tikv-jemallocator` and `tikv-jemalloc-sys` move to 0.8 together, since only one crate can link jemalloc.
