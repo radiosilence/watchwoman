@@ -34,7 +34,7 @@ futures = "0.3"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4"
-notify = "8"
+notify = "9"
 ignore = "0.4"
 globset = "0.4"
 regex = "1"
