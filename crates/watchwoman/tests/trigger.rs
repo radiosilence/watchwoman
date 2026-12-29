@@ -165,3 +165,66 @@ fn trigger_list_and_del() {
         .expect("triggers");
     assert!(triggers2.is_empty());
 }
+
+/// `clock` advances the clock without a change to deliver, so a trigger
+/// can be behind it and still have missed nothing.
+#[test]
+fn dropping_a_delivered_deletion_keeps_a_trigger_incremental() {
+    let h = Harness::spawn().expect("spawn daemon");
+    let scratch = Scratch::new().unwrap();
+    scratch.write("gone.rs", b"x").unwrap();
+    scratch.write("unchanged.rs", b"x").unwrap();
+    let mut c = h.client().unwrap();
+
+    let root = Value::String(scratch.path().to_string_lossy().into());
+    c.call("watch-project", [root.clone()]).unwrap();
+    // Files written before the watch can still be reported after it.
+    scratch.write("settled.txt", b"").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+
+    let log = scratch.path().join("fired.log");
+    let spec = obj(&[
+        ("name", Value::String("log-names".into())),
+        (
+            "command",
+            Value::Array(vec![
+                Value::String("/bin/sh".into()),
+                Value::String("-c".into()),
+                Value::String(format!("echo \"$@\" >> {}", log.display())),
+                Value::String("sh".into()),
+            ]),
+        ),
+        ("append_files", Value::Bool(true)),
+        (
+            "expression",
+            Value::Array(vec![
+                Value::String("suffix".into()),
+                Value::String("rs".into()),
+            ]),
+        ),
+    ]);
+    c.call("trigger", [root.clone(), spec]).unwrap();
+    let wait_for = |name: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let fired = std::fs::read_to_string(&log).unwrap_or_default();
+            if fired.contains(name) {
+                return fired;
+            }
+            assert!(Instant::now() < deadline, "no run for {name}: {fired:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    std::fs::remove_file(scratch.path().join("gone.rs")).unwrap();
+    wait_for("gone.rs");
+    // Let the log's own event through before moving the clock on.
+    std::thread::sleep(Duration::from_millis(500));
+
+    c.call("clock", [root.clone()]).unwrap();
+    let swept = c.call("debug-ageout", [root, Value::Int(0)]).unwrap();
+    assert_eq!(swept.as_object().unwrap()["files"], Value::Int(1));
+
+    scratch.write("next.rs", b"").unwrap();
+    let fired = wait_for("next.rs");
+    assert!(!fired.contains("unchanged.rs"), "{fired:?}");
+}

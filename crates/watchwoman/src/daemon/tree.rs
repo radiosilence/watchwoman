@@ -414,21 +414,29 @@ impl Tree {
     }
 
     /// Drop tombstones whose `oclock` is at or below `watermark`.
-    /// Returns the number of entries removed.  Cheap when there are no
-    /// tombstones.
+    /// Returns the number of entries removed and the newest `oclock`
+    /// among them, or 0 if there were none.  Cheap when there are no
+    /// tombstones or the watermark is 0; otherwise visits every entry.
     ///
     /// Note: the freed key/symlink bytes stay in the arena (bumpalo
     /// doesn't reclaim individual allocations).  They are reclaimed
     /// when the whole `Tree` drops.
-    pub fn prune_tombstones_before(&mut self, watermark: u64) -> usize {
-        if self.tombstones == 0 {
-            return 0;
+    pub fn prune_tombstones_before(&mut self, watermark: u64) -> (usize, u64) {
+        if self.tombstones == 0 || watermark == 0 {
+            return (0, 0);
         }
         let before = self.entries.len();
-        self.entries.retain(|_, e| e.exists || e.oclock > watermark);
+        let mut newest = 0;
+        self.entries.retain(|_, e| {
+            let keep = e.exists || e.oclock > watermark;
+            if !keep {
+                newest = newest.max(e.oclock);
+            }
+            keep
+        });
         let removed = before - self.entries.len();
         self.tombstones = self.tombstones.saturating_sub(removed);
-        removed
+        (removed, newest)
     }
 
     fn intern_path(&self, rel: &Path) -> &'static Path {
@@ -555,8 +563,7 @@ mod tests {
         assert_eq!((t.live_count(), t.tombstone_count()), (1, 2));
 
         // Watermark 10: drops oclock=5, keeps oclock=20 and the live one.
-        let removed = t.prune_tombstones_before(10);
-        assert_eq!(removed, 1);
+        assert_eq!(t.prune_tombstones_before(10), (1, 5));
         assert_eq!((t.live_count(), t.tombstone_count()), (1, 1));
         assert!(t.contains(Path::new("live")));
         assert!(!t.contains(Path::new("gone-old")));
@@ -567,7 +574,7 @@ mod tests {
     fn prune_is_noop_when_no_tombstones() {
         let mut t = Tree::new();
         raw_insert(&mut t, Path::new("a"), entry(true, 1, None));
-        assert_eq!(t.prune_tombstones_before(u64::MAX), 0);
+        assert_eq!(t.prune_tombstones_before(u64::MAX), (0, 0));
         assert_eq!(t.live_count(), 1);
     }
 

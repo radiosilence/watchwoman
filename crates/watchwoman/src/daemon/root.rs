@@ -262,12 +262,13 @@ impl Root {
             watermark = seen;
             sweeps.pop_front();
         }
-        let removed = tree.prune_tombstones_before(watermark);
-        if removed > 0 {
-            // Under the tree lock, so no query sees one without the other.
-            self.oldest_available_tick
-                .fetch_max(watermark, Ordering::AcqRel);
-        }
+        let (removed, newest) = tree.prune_tombstones_before(watermark);
+        // Raised to the newest deletion dropped and no further: the clock
+        // also advances without a change, and a subscription or trigger
+        // that has missed nothing can be behind it.  Under the tree lock,
+        // so no query sees one without the other.
+        self.oldest_available_tick
+            .fetch_max(newest, Ordering::AcqRel);
         removed
     }
 
@@ -692,6 +693,8 @@ mod tests {
         let start = Instant::now();
 
         let first = delete("first");
+        // `clock` moves on without a change, and no client hears of it.
+        root.clock.bump();
         assert_eq!(root.prune_tombstones(start, 12 * HOUR), 0);
         delete("second");
         assert_eq!(root.prune_tombstones(start + 6 * HOUR, 12 * HOUR), 0);

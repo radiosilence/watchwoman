@@ -192,6 +192,10 @@ earlier watch, a named cursor used for the first time, and any clock
 older than a deletion the daemon has dropped, which it does once the
 deletion is 12 hours old.
 
+`scm:` clocks are the exception. They select files by path from the
+diff against the merge base and are not fresh instances, so a file
+whose deletion has been dropped, or predates the watch, is omitted.
+
 ## Capabilities advertised
 
 Commands (`command-<name>`), expression terms (`term-<name>`),
