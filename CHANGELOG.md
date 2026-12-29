@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.8
+
+### Fixed
+
+- **Watching one directory from two clients at once no longer drops subscriptions.** Each call set up its own watch and the last to finish replaced the other, so anything already subscribed to the first stopped receiving changes. The second call now waits for the first and shares its watch.
+- **Deleted files are no longer missing from `since` queries.** A sweep every minute dropped each deletion that no named cursor was waiting for, so a client holding an ordinary clock was never told the file had gone. Deletions are now kept for 12 hours, as in watchman, and a clock older than one that has been dropped is answered as a fresh instance. Until then each one uses about as much memory as a live file.
+- **Clocks and named cursors from before a daemon restart get a fresh instance.** They were answered with every file but `is_fresh_instance: false`, so a client had no way to tell that files deleted during the restart were gone. A fresh instance now lists only files that exist.
+- **Moving a directory updates what is in it.** The operating system reports a moved directory without its contents, so files that had moved away were still listed and files that had moved in were missing until something touched them. Both are now reported, whether a directory leaves the root, enters it, is renamed, or is replaced by another directory, a file or a symlink. In a jj worktree, jj is told to look inside it.
+
+### Internal
+
+- **Dependencies are updated.** Every crate moves to its newest compatible release that is at least three days old. `cargo audit` now runs on every push to `main`, and a release waits for it.
+- **Git hooks shared from repo-tools.** `hk.pkl` replaces `lefthook.yml` and amends the hooks every Rust repository uses, so a fix to them reaches this one without a pull request. Commits now set unstaged changes aside while formatting, and check staged workflows and scripts with actionlint and shellcheck. Run `mise run setup:hooks` to install them.
+- **One formatting check before a push.** The Claude Code hook that ran before a push is gone, because hk's pre-push hook checks the formatting whoever pushes.
+- **Only `main` can publish to crates.io.** The publish job runs in a GitHub environment that no other branch may use.
+- **jemalloc 5.4.** `tikv-jemallocator` and `tikv-jemalloc-sys` move to 0.8 together, since only one crate can link jemalloc.
+- **Cargo dependencies updated.** `tokio`.
+- **Cargo dependencies updated.** Every crate in the lockfile moves to its newest compatible release.
+- **Cargo dependencies updated.** `nix`.
+- **Cargo dependencies updated.** `notify`.
+- **Cargo dependencies updated.** `parking_lot`.
+
 ## 0.8.7
 
 ### Fixed
