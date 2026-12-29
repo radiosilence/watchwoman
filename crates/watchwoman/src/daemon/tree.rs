@@ -381,28 +381,36 @@ impl Tree {
         e.is_new = false;
     }
 
-    /// Flip everything beneath `dirs` to tombstones at `tick`, except
-    /// what has already changed at that tick, and return the paths.
-    /// Visits every entry.
+    /// Flip everything beneath `dirs` to tombstones at `tick` and return
+    /// the paths.  What has already changed at that tick is kept if its
+    /// directory still is one; otherwise it was seen through a symlink
+    /// that took the directory's place.  Visits every entry.
     pub fn mark_contents_gone(&mut self, dirs: &HashSet<PathBuf>, tick: u64) -> Vec<PathBuf> {
         // Compared as bytes, and only where a separator falls at the end
         // of one of `dirs`: hashing each ancestor of each entry as a
         // `Path` is many times slower.
-        let dirs: HashSet<&[u8]> = dirs
+        let dirs: HashMap<&[u8], bool> = dirs
             .iter()
-            .map(|d| d.as_os_str().as_encoded_bytes())
+            .map(|d| {
+                let is_dir = self
+                    .get(d)
+                    .is_some_and(|e| e.exists && e.kind == FileKind::Dir);
+                (d.as_os_str().as_encoded_bytes(), is_dir)
+            })
             .collect();
-        let lengths: BTreeSet<usize> = dirs.iter().map(|d| d.len()).collect();
+        let lengths: BTreeSet<usize> = dirs.keys().map(|d| d.len()).collect();
         let mut gone = Vec::new();
         for (path, e) in self.entries.iter_mut() {
-            if !e.exists || e.oclock == tick {
+            if !e.exists {
                 continue;
             }
             let bytes = path.as_os_str().as_encoded_bytes();
             let beneath = lengths
                 .iter()
                 .take_while(|&&len| len < bytes.len())
-                .any(|&len| bytes[len] == b'/' && dirs.contains(&bytes[..len]));
+                .filter(|&&len| bytes[len] == b'/')
+                .filter_map(|&len| dirs.get(&bytes[..len]))
+                .any(|is_dir| !is_dir || e.oclock != tick);
             if beneath {
                 e.exists = false;
                 e.oclock = tick;
@@ -616,25 +624,29 @@ mod tests {
     #[test]
     fn contents_of_a_directory_are_marked_gone() {
         let mut t = Tree::new();
-        for path in [
-            "sub",
-            "sub/a",
-            "sub/deep/b",
-            "sub.txt",
-            "subway/c",
-            "x/sub/d",
-        ] {
+        let dir = FileEntry {
+            kind: FileKind::Dir,
+            ..entry(true, 5, None)
+        };
+        raw_insert(&mut t, Path::new("sub"), dir);
+        for path in ["sub/a", "sub/deep/b", "sub.txt", "subway/c", "x/sub/d"] {
             raw_insert(&mut t, Path::new(path), entry(true, 1, None));
         }
         raw_insert(&mut t, Path::new("sub/just-seen"), entry(true, 5, None));
         raw_insert(&mut t, Path::new("sub/long-gone"), entry(false, 2, None));
+        raw_insert(&mut t, Path::new("link"), entry(true, 5, None));
+        raw_insert(&mut t, Path::new("link/just-seen"), entry(true, 5, None));
 
-        let mut gone = t.mark_contents_gone(&HashSet::from(["sub".into()]), 5);
+        let moved = HashSet::from(["sub".into(), "link".into()]);
+        let mut gone = t.mark_contents_gone(&moved, 5);
         gone.sort();
-        assert_eq!(gone, ["sub/a", "sub/deep/b"].map(PathBuf::from));
+        assert_eq!(
+            gone,
+            ["link/just-seen", "sub/a", "sub/deep/b"].map(PathBuf::from)
+        );
         assert!(gone.iter().all(|p| t.get(p).unwrap().oclock == 5));
         assert_eq!(t.get(Path::new("sub/long-gone")).unwrap().oclock, 2);
-        assert_eq!((t.live_count(), t.tombstone_count()), (5, 3));
+        assert_eq!((t.live_count(), t.tombstone_count()), (6, 4));
     }
 
     #[test]

@@ -423,7 +423,15 @@ impl Root {
                     // ends with the match.
                     let (fresh, cclock) = match tree.get(&rel) {
                         None => (true, tick),
-                        Some(e) => (false, e.cclock),
+                        Some(e) => {
+                            // Every event reads the disk as it is now, so
+                            // another can show the replacement before the
+                            // rename does.
+                            if e.kind == FileKind::Dir && !metadata.is_dir() {
+                                moved.insert(rel.clone());
+                            }
+                            (false, e.cclock)
+                        }
                     };
                     tree.upsert(
                         &rel,
