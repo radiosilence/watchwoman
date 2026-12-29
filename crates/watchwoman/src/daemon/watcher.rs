@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use notify::event::{AccessKind, AccessMode};
+use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -150,6 +150,12 @@ fn collect_event(
         out.clear();
         return;
     }
+    // A directory that moves is reported alone, without what it contains.
+    // `Both` repeats a source and destination already reported.
+    let moved = matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Name(mode)) if mode != RenameMode::Both
+    );
     for abs in &event.paths {
         let Some(rel) = abs.strip_prefix(&root.path).ok().map(PathBuf::from) else {
             continue;
@@ -161,6 +167,9 @@ fn collect_event(
             continue;
         }
         if jj_mode {
+            if moved {
+                jj_scope.forget(abs);
+            }
             let is_dir = std::fs::symlink_metadata(abs).is_ok_and(|metadata| metadata.is_dir())
                 || matches!(event.kind, EventKind::Remove(_));
             if let Some(ignored) = jj_scope.ignored_directory(&root.path, &rel, is_dir) {
@@ -184,7 +193,33 @@ fn collect_event(
         }
         // The disk decides, whatever the event says: a removal may be
         // older than the crawl, or merged with the path's recreation.
-        let Ok(metadata) = std::fs::symlink_metadata(abs) else {
+        let metadata = std::fs::symlink_metadata(abs);
+        if moved && jj_mode {
+            // jj looks inside a directory only when told that its ignore
+            // rules changed.  The event index can't tell whether a path
+            // that is gone was one.
+            if metadata.as_ref().map_or(true, |m| m.is_dir()) {
+                out.push(PathChange::Signal {
+                    rel: rel.join(".gitignore"),
+                });
+            }
+        } else if moved {
+            out.push(PathChange::Moved { rel: rel.clone() });
+            if metadata.as_ref().is_ok_and(|m| m.is_dir()) {
+                // The directory can be any size, and this runs on a
+                // thread that other connections share.
+                let contents =
+                    tokio::task::block_in_place(|| scan_within(&root.path, &rel, &root.ignores));
+                out.extend(contents.into_iter().map(|(rel, metadata, symlink_target)| {
+                    PathChange::Upsert {
+                        rel,
+                        metadata,
+                        symlink_target,
+                    }
+                }));
+            }
+        }
+        let Ok(metadata) = metadata else {
             out.push(PathChange::Remove { rel });
             continue;
         };
@@ -218,6 +253,24 @@ pub(crate) fn initial_scan(
     // the initial scan on any large JS project.
     let mut out = Vec::new();
     walk(root, Path::new(""), ignores, &mut out, false);
+    out
+}
+
+/// What [`initial_scan`] finds beneath the directory `rel`.
+fn scan_within(
+    root: &Path,
+    rel: &Path,
+    ignores: &WatchIgnores,
+) -> Vec<(PathBuf, std::fs::Metadata, Option<String>)> {
+    let mut out = Vec::new();
+    let vcs_depth = rel
+        .components()
+        .rev()
+        .position(|c| ignores.vcs.iter().any(|d| c.as_os_str() == d.as_str()));
+    // A directory inside a VCS directory is reported without its contents.
+    if vcs_depth.is_none_or(|depth| depth == 0) {
+        walk(&root.join(rel), rel, ignores, &mut out, vcs_depth.is_some());
+    }
     out
 }
 

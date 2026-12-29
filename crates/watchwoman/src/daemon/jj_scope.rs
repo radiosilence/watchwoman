@@ -15,6 +15,12 @@ impl JjScope {
         self.rules.clear();
     }
 
+    /// Drop the rules read from `dir` and beneath it, for a directory
+    /// that has moved and taken its ignore files with it.
+    pub fn forget(&mut self, dir: &Path) {
+        self.rules.retain(|path, _| !path.starts_with(dir));
+    }
+
     /// The outermost ignored directory on this path. A synthetic
     /// `<dir>/.gitignore` event makes jj rescan the prefix with its own
     /// tracked-file state, including tracked exceptions to ignore rules.
@@ -75,5 +81,31 @@ impl JjScope {
                 }
             })
             .as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use watchwoman_tests::Scratch;
+
+    use super::*;
+
+    #[test]
+    fn a_directory_that_moves_takes_its_rules_with_it() {
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.path();
+        scratch.write("sub/.gitignore", b"/out/\n").unwrap();
+        scratch.write("other/.gitignore", b"/out/\n").unwrap();
+        let mut scope = JjScope::default();
+        let ignored =
+            |scope: &mut JjScope, rel: &str| scope.ignored_directory(root, Path::new(rel), false);
+        assert!(ignored(&mut scope, "sub/out/a").is_some());
+        assert!(ignored(&mut scope, "other/out/a").is_some());
+
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        std::fs::remove_dir_all(root.join("other")).unwrap();
+        scope.forget(&root.join("sub"));
+        assert!(ignored(&mut scope, "sub/out/a").is_none());
+        assert!(ignored(&mut scope, "other/out/a").is_some());
     }
 }

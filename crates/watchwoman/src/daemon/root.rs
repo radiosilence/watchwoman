@@ -10,7 +10,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::{broadcast, mpsc};
 
 use super::clock::Clock;
-use super::tree::Tree;
+use super::tree::{FileKind, Tree};
 
 /// Information published on every tick — used by subscriptions.
 #[derive(Debug, Clone)]
@@ -408,6 +408,7 @@ impl Root {
             self.oldest_available_tick.store(tick, Ordering::Release);
         }
         let mut changed_paths = Vec::with_capacity(changes.len());
+        let mut moved = HashSet::new();
         for change in changes {
             match change {
                 PathChange::Upsert {
@@ -446,7 +447,15 @@ impl Root {
                     tree.record_signal(&rel, tick);
                     changed_paths.push(rel);
                 }
+                PathChange::Moved { rel } => {
+                    if tree.get(&rel).is_some_and(|e| e.kind == FileKind::Dir) {
+                        moved.insert(rel);
+                    }
+                }
             }
+        }
+        if !moved.is_empty() {
+            changed_paths.extend(tree.mark_contents_gone(&moved, tick));
         }
         drop(tree);
         let _ = self.tick_tx.send(TickEvent {
@@ -522,6 +531,12 @@ pub enum PathChange {
         rel: PathBuf,
     },
     Signal {
+        rel: PathBuf,
+    },
+    /// Something moved to or from `rel`.  Comes before the change to
+    /// `rel` itself; whatever the index holds beneath it is gone unless
+    /// the same batch also reports it.
+    Moved {
         rel: PathBuf,
     },
 }

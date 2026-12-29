@@ -525,3 +525,40 @@ fn scm_clocks_are_not_fresh_after_promotion() {
         Some(&Value::Bool(false))
     );
 }
+
+/// jj looks inside a directory only when told that its ignore rules
+/// changed, so the name of one that moved is not enough.
+#[test]
+fn jj_mode_has_jj_rescan_a_directory_that_moved() {
+    let h = Harness::spawn_with(TargetBinary::Watchwoman).unwrap();
+    let scratch = Scratch::new().unwrap();
+    scratch.write(".jj/marker", b"").unwrap();
+    scratch.write("old/tracked.txt", b"preexisting").unwrap();
+    let mut c = h.client().unwrap();
+    let root = Value::String(scratch.path().to_string_lossy().into());
+    c.call("watch-project", [root.clone()]).unwrap();
+    let clock = settled_clock(&mut c, &root, &scratch);
+
+    std::fs::rename(scratch.path().join("old"), scratch.path().join("new")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let response = c
+            .call("query", [root.clone(), jj_query(Some(&clock))])
+            .unwrap();
+        let result = response.as_object().unwrap();
+        assert_eq!(result.get("is_fresh_instance"), Some(&Value::Bool(false)));
+        let files = result.get("files").unwrap().as_array().unwrap();
+        if ["old/.gitignore", "new/.gitignore"]
+            .iter()
+            .all(|name| files.iter().any(|file| file.as_str() == Some(name)))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "jj was not told to look inside: {files:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(index_mode(&mut c), Value::String("jj-events".into()));
+}
