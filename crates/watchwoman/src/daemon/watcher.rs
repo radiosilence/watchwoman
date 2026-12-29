@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use notify::event::{AccessKind, AccessMode};
+use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -150,6 +150,12 @@ fn collect_event(
         out.clear();
         return;
     }
+    // A directory that moves is reported alone, without what it contains.
+    // `Both` repeats a source and destination already reported.
+    let moved = matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Name(mode)) if mode != RenameMode::Both
+    );
     for abs in &event.paths {
         let Some(rel) = abs.strip_prefix(&root.path).ok().map(PathBuf::from) else {
             continue;
@@ -161,6 +167,9 @@ fn collect_event(
             continue;
         }
         if jj_mode {
+            if moved {
+                jj_scope.forget(abs);
+            }
             let is_dir = std::fs::symlink_metadata(abs).is_ok_and(|metadata| metadata.is_dir())
                 || matches!(event.kind, EventKind::Remove(_));
             if let Some(ignored) = jj_scope.ignored_directory(&root.path, &rel, is_dir) {
@@ -184,7 +193,32 @@ fn collect_event(
         }
         // The disk decides, whatever the event says: a removal may be
         // older than the crawl, or merged with the path's recreation.
-        let Ok(metadata) = std::fs::symlink_metadata(abs) else {
+        let metadata = std::fs::symlink_metadata(abs);
+        if moved && jj_mode {
+            // jj looks inside a directory only when told that its ignore
+            // rules changed, and keeps its record of the files in one
+            // that is gone until it looks.  The event index can't tell
+            // whether this path was a directory.
+            out.push(PathChange::Signal {
+                rel: rel.join(".gitignore"),
+            });
+        } else if moved {
+            out.push(PathChange::Moved { rel: rel.clone() });
+            if metadata.as_ref().is_ok_and(|m| m.is_dir()) {
+                // The directory can be any size, and this runs on a
+                // thread that other connections share.
+                let contents =
+                    tokio::task::block_in_place(|| scan_within(&root.path, &rel, &root.ignores));
+                out.extend(contents.into_iter().map(|(rel, metadata, symlink_target)| {
+                    PathChange::Upsert {
+                        rel,
+                        metadata,
+                        symlink_target,
+                    }
+                }));
+            }
+        }
+        let Ok(metadata) = metadata else {
             out.push(PathChange::Remove { rel });
             continue;
         };
@@ -218,6 +252,24 @@ pub(crate) fn initial_scan(
     // the initial scan on any large JS project.
     let mut out = Vec::new();
     walk(root, Path::new(""), ignores, &mut out, false);
+    out
+}
+
+/// What [`initial_scan`] finds beneath the directory `rel`.
+fn scan_within(
+    root: &Path,
+    rel: &Path,
+    ignores: &WatchIgnores,
+) -> Vec<(PathBuf, std::fs::Metadata, Option<String>)> {
+    let mut out = Vec::new();
+    let vcs_depth = rel
+        .components()
+        .rev()
+        .position(|c| ignores.vcs.iter().any(|d| c.as_os_str() == d.as_str()));
+    // A directory inside a VCS directory is reported without its contents.
+    if vcs_depth.is_none_or(|depth| depth == 0) {
+        walk(&root.join(rel), rel, ignores, &mut out, vcs_depth.is_some());
+    }
     out
 }
 
@@ -325,26 +377,31 @@ pub(crate) fn load_watchman_config(root: &std::path::Path) -> WatchConfig {
 mod tests {
     use std::sync::atomic::AtomicU64;
 
-    use notify::event::RemoveKind;
+    use notify::event::{CreateKind, DataChange, RemoveKind};
     use watchwoman_tests::Scratch;
 
     use super::*;
+
+    const RENAMED: EventKind = EventKind::Modify(ModifyKind::Name(RenameMode::Any));
+
+    fn root_of(scratch: &Scratch) -> Root {
+        Root::new(
+            scratch.path().to_path_buf(),
+            1,
+            Arc::new(AtomicU64::new(1)),
+            mpsc::unbounded_channel().0,
+            None,
+            WatchIgnores::default(),
+            false,
+        )
+    }
 
     #[test]
     fn removal_of_a_path_that_exists_keeps_it() {
         let scratch = Scratch::new().unwrap();
         let recreated = scratch.write("recreated.txt", b"x").unwrap();
         let gone = scratch.path().join("gone.txt");
-        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
-        let root = Root::new(
-            scratch.path().to_path_buf(),
-            1,
-            Arc::new(AtomicU64::new(1)),
-            cmd_tx,
-            None,
-            WatchIgnores::default(),
-            false,
-        );
+        let root = root_of(&scratch);
         let event = Event::new(EventKind::Remove(RemoveKind::File))
             .add_path(recreated)
             .add_path(gone);
@@ -355,6 +412,69 @@ mod tests {
                 batch.as_slice(),
                 [PathChange::Upsert { rel: kept, .. }, PathChange::Remove { rel: removed }]
                     if kept == Path::new("recreated.txt") && removed == Path::new("gone.txt")
+            ),
+            "{batch:?}"
+        );
+    }
+
+    /// FSEvents can merge both halves of the swap into one record, which
+    /// arrives as a creation and then a rename.  A write from just before
+    /// it is read through the link.
+    #[test]
+    fn a_directory_replaced_by_a_symlink_loses_its_contents() {
+        let scratch = Scratch::new().unwrap();
+        for file in ["dist/a.txt", "dist/deep/b.txt", "elsewhere/a.txt"] {
+            scratch.write(file, b"x").unwrap();
+        }
+        let root = root_of(&scratch);
+        root.seed(initial_scan(scratch.path(), &root.ignores));
+        let dist = scratch.path().join("dist");
+        std::fs::rename(&dist, scratch.path().join("old")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", &dist).unwrap();
+
+        let mut batch = Vec::new();
+        for (kind, path) in [
+            (
+                EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+                dist.join("a.txt"),
+            ),
+            (EventKind::Create(CreateKind::Other), dist.clone()),
+            (RENAMED, dist.clone()),
+        ] {
+            let event = Event::new(kind).add_path(path);
+            collect_event(&root, Ok(event), &mut batch, &mut JjScope::default(), false);
+        }
+        root.apply_changes(batch);
+
+        let tree = root.tree.read();
+        let exists = |rel: &str| tree.get(Path::new(rel)).unwrap().exists;
+        assert!(exists("dist"));
+        let kept: Vec<_> = ["dist/a.txt", "dist/deep", "dist/deep/b.txt"]
+            .into_iter()
+            .filter(|rel| exists(rel))
+            .collect();
+        assert!(kept.is_empty(), "still listed: {kept:?}");
+    }
+
+    /// The file may have replaced a directory, whose files jj forgets
+    /// only if it is told to look.
+    #[test]
+    fn jj_is_told_to_look_beneath_a_file_that_was_renamed() {
+        let scratch = Scratch::new().unwrap();
+        let dist = scratch.write("dist", b"x").unwrap();
+        let mut batch = Vec::new();
+        collect_event(
+            &root_of(&scratch),
+            Ok(Event::new(RENAMED).add_path(dist)),
+            &mut batch,
+            &mut JjScope::default(),
+            true,
+        );
+        assert!(
+            matches!(
+                batch.as_slice(),
+                [PathChange::Signal { rel: signal }, PathChange::Upsert { rel, .. }]
+                    if signal == Path::new("dist/.gitignore") && rel == Path::new("dist")
             ),
             "{batch:?}"
         );

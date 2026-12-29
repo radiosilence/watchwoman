@@ -21,9 +21,10 @@
 //! the tick.  The GC prunes them by age — see
 //! [`Root::prune_tombstones`](super::root::Root::prune_tombstones).
 
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs::Metadata;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bumpalo::Bump;
@@ -380,6 +381,48 @@ impl Tree {
         e.is_new = false;
     }
 
+    /// Flip everything beneath `dirs` to tombstones at `tick` and return
+    /// the paths.  What has already changed at that tick is kept if its
+    /// directory still is one; otherwise it was seen through a symlink
+    /// that took the directory's place.  Visits every entry.
+    pub fn mark_contents_gone(&mut self, dirs: &HashSet<PathBuf>, tick: u64) -> Vec<PathBuf> {
+        // Compared as bytes, and only where a separator falls at the end
+        // of one of `dirs`: hashing each ancestor of each entry as a
+        // `Path` is many times slower.
+        let dirs: HashMap<&[u8], bool> = dirs
+            .iter()
+            .map(|d| {
+                let is_dir = self
+                    .get(d)
+                    .is_some_and(|e| e.exists && e.kind == FileKind::Dir);
+                (d.as_os_str().as_encoded_bytes(), is_dir)
+            })
+            .collect();
+        let lengths: BTreeSet<usize> = dirs.keys().map(|d| d.len()).collect();
+        let mut gone = Vec::new();
+        for (path, e) in self.entries.iter_mut() {
+            if !e.exists {
+                continue;
+            }
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let beneath = lengths
+                .iter()
+                .take_while(|&&len| len < bytes.len())
+                .filter(|&&len| bytes[len] == b'/')
+                .filter_map(|&len| dirs.get(&bytes[..len]))
+                .any(|is_dir| !is_dir || e.oclock != tick);
+            if beneath {
+                e.exists = false;
+                e.oclock = tick;
+                e.is_new = false;
+                gone.push(path.to_path_buf());
+            }
+        }
+        self.live = self.live.saturating_sub(gone.len());
+        self.tombstones += gone.len();
+        gone
+    }
+
     /// Event-only indexes have no initial entry for a preexisting path.
     /// Preserve its deletion so a since-query still tells jj to inspect it.
     pub fn record_gone(&mut self, rel: &Path, tick: u64) {
@@ -576,6 +619,34 @@ mod tests {
         raw_insert(&mut t, Path::new("a"), entry(true, 1, None));
         assert_eq!(t.prune_tombstones_before(u64::MAX), (0, 0));
         assert_eq!(t.live_count(), 1);
+    }
+
+    #[test]
+    fn contents_of_a_directory_are_marked_gone() {
+        let mut t = Tree::new();
+        let dir = FileEntry {
+            kind: FileKind::Dir,
+            ..entry(true, 5, None)
+        };
+        raw_insert(&mut t, Path::new("sub"), dir);
+        for path in ["sub/a", "sub/deep/b", "sub.txt", "subway/c", "x/sub/d"] {
+            raw_insert(&mut t, Path::new(path), entry(true, 1, None));
+        }
+        raw_insert(&mut t, Path::new("sub/just-seen"), entry(true, 5, None));
+        raw_insert(&mut t, Path::new("sub/long-gone"), entry(false, 2, None));
+        raw_insert(&mut t, Path::new("link"), entry(true, 5, None));
+        raw_insert(&mut t, Path::new("link/just-seen"), entry(true, 5, None));
+
+        let moved = HashSet::from(["sub".into(), "link".into()]);
+        let mut gone = t.mark_contents_gone(&moved, 5);
+        gone.sort();
+        assert_eq!(
+            gone,
+            ["link/just-seen", "sub/a", "sub/deep/b"].map(PathBuf::from)
+        );
+        assert!(gone.iter().all(|p| t.get(p).unwrap().oclock == 5));
+        assert_eq!(t.get(Path::new("sub/long-gone")).unwrap().oclock, 2);
+        assert_eq!((t.live_count(), t.tombstone_count()), (6, 4));
     }
 
     #[test]
