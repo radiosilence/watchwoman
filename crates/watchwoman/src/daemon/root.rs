@@ -1,12 +1,12 @@
 //! Per-root state: file tree, clock, asserted states, subscriptions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::{broadcast, mpsc};
 
 use super::clock::Clock;
@@ -101,6 +101,10 @@ pub struct Root {
     jj_events: AtomicBool,
     pub mode_transition: RwLock<()>,
     oldest_available_tick: AtomicU64,
+    /// When each tombstone sweep ran and the tick it saw, oldest first.
+    /// Dates a deletion to the nearest sweep without a timestamp on
+    /// every entry in the tree.
+    sweeps: Mutex<VecDeque<(Instant, u64)>>,
     root_number_pool: Arc<AtomicU64>,
     subscriptions: RwLock<HashMap<String, SubscriptionSpec>>,
     triggers: RwLock<HashMap<String, Trigger>>,
@@ -149,6 +153,7 @@ impl Root {
             jj_events: AtomicBool::new(jj_events),
             mode_transition: RwLock::new(()),
             oldest_available_tick: AtomicU64::new(0),
+            sweeps: Mutex::new(VecDeque::new()),
             root_number_pool,
             subscriptions: RwLock::new(HashMap::new()),
             triggers: RwLock::new(HashMap::new()),
@@ -232,25 +237,38 @@ impl Root {
         self.jj_events.store(false, Ordering::Release);
     }
 
-    /// Prune tombstones that no outstanding cursor still needs.
-    /// Watermark is `min(current_tick, min(cursor_ticks))`; tombstones
-    /// whose `oclock` is at or below the watermark are dropped.
-    /// Subscribers don't count — they consume deletions live via
-    /// `TickEvent` broadcast, not by re-reading the tree.  Returns
-    /// `(watermark, removed)` so callers can log what happened.
-    pub fn prune_tombstones(&self) -> (u64, usize) {
-        // jj holds plain clocks rather than named cursors, so the watermark
-        // would be the current tick and every sweep would force jj into a
-        // full scan. The event index is bounded by its own caps instead.
+    /// Drop the tombstones that a sweep at least `min_age` before `now`
+    /// already saw, and return how many went.
+    ///
+    /// Clients hold clocks the daemon has no record of, so nothing says
+    /// whether a deletion has been read by everyone.  Clocks older than
+    /// a dropped one are answered as a fresh instance instead.
+    pub fn prune_tombstones(&self, now: Instant, min_age: Duration) -> usize {
+        // The event index is bounded by its own caps, and a fresh
+        // instance would force jj into a full scan.
         if self.is_jj_events() {
-            return (self.clock.current_tick(), 0);
+            return 0;
         }
-        let mut watermark = self.clock.current_tick();
-        for &t in self.cursors.read().values() {
-            watermark = watermark.min(t);
+        let mut tree = self.tree.write();
+        let mut sweeps = self.sweeps.lock();
+        let tick = self.clock.current_tick();
+        if sweeps.back().is_none_or(|&(_, seen)| seen < tick) {
+            sweeps.push_back((now, tick));
         }
-        let removed = self.tree.write().prune_tombstones_before(watermark);
-        (watermark, removed)
+        let mut watermark = 0;
+        while let Some(&(at, seen)) = sweeps.front()
+            && now.saturating_duration_since(at) >= min_age
+        {
+            watermark = seen;
+            sweeps.pop_front();
+        }
+        let removed = tree.prune_tombstones_before(watermark);
+        if removed > 0 {
+            // Under the tree lock, so no query sees one without the other.
+            self.oldest_available_tick
+                .fetch_max(watermark, Ordering::AcqRel);
+        }
+        removed
     }
 
     pub fn oldest_available_tick(&self) -> u64 {
@@ -637,5 +655,55 @@ mod persisted {
                 Value::Object(m)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use watchwoman_tests::Scratch;
+
+    use super::*;
+
+    #[test]
+    fn deletions_are_dropped_by_age() {
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        let scratch = Scratch::new().unwrap();
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let root = Root::new(
+            scratch.path().to_path_buf(),
+            1,
+            Arc::new(AtomicU64::new(1)),
+            cmd_tx,
+            None,
+            WatchIgnores::default(),
+            false,
+        );
+        let delete = |name: &str| {
+            let metadata = std::fs::metadata(scratch.path()).unwrap();
+            root.apply_changes(vec![PathChange::Upsert {
+                rel: name.into(),
+                metadata,
+                symlink_target: None,
+            }]);
+            root.apply_changes(vec![PathChange::Remove { rel: name.into() }])
+        };
+        let start = Instant::now();
+
+        let first = delete("first");
+        assert_eq!(root.prune_tombstones(start, 12 * HOUR), 0);
+        delete("second");
+        assert_eq!(root.prune_tombstones(start + 6 * HOUR, 12 * HOUR), 0);
+        assert_eq!(root.oldest_available_tick(), 0);
+
+        assert_eq!(root.prune_tombstones(start + 12 * HOUR, 12 * HOUR), 1);
+        assert!(!root.tree.read().contains(Path::new("first")));
+        assert!(root.tree.read().contains(Path::new("second")));
+        assert_eq!(root.oldest_available_tick(), first);
+
+        // A sweep that drops nothing leaves every clock answerable.
+        assert_eq!(root.prune_tombstones(start + 13 * HOUR, 12 * HOUR), 0);
+        assert_eq!(root.oldest_available_tick(), first);
     }
 }

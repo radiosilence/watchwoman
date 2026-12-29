@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use watchwoman_protocol::Value;
@@ -43,15 +44,15 @@ pub fn inject_drop(state: &Arc<DaemonState>, args: &[Value]) -> CommandResult {
 }
 
 pub fn ageout(state: &Arc<DaemonState>, args: &[Value]) -> CommandResult {
-    // Watchman's ageout sweeper retires absent entries after N seconds.
-    // Watchwoman prunes aggressively based on cursor watermarks, not
-    // wall time — so we ignore the age argument and just run a sweep
-    // across every root.  Returns total tombstones freed for parity.
-    let _ = args;
+    // Retires deletions at least N seconds old, as watchman's does, but
+    // from every root whichever one is named.  Ages are counted from
+    // the first sweep that saw the deletion.
+    let min_age = args.iter().rev().find_map(Value::as_i64).unwrap_or(0);
+    let min_age = Duration::from_secs(min_age.max(0) as u64);
+    let now = Instant::now();
     let mut freed: i64 = 0;
     for entry in state.roots.iter() {
-        let (_watermark, removed) = entry.value().prune_tombstones();
-        freed += removed as i64;
+        freed += entry.value().prune_tombstones(now, min_age) as i64;
     }
     Ok(obj([
         ("ageout", Value::Bool(true)),

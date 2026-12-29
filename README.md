@@ -32,7 +32,7 @@ watchwoman's in-memory index and the paths passed to `jj`.
 
 | Pain                               | watchman                                                                                             | watchwoman                                                                                                 |
 |------------------------------------|------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-| **Memory**                         | Append-only cache grows unbounded — routinely 1–3 GB after a workday on active repos.                | One `BTreeMap<PathBuf, FileEntry>` per root, bounded by live file count. No historical ballast.            |
+| **Memory**                         | Append-only cache grows unbounded — routinely 1–3 GB after a workday on active repos.                | One `BTreeMap<PathBuf, FileEntry>` per root, bounded by live files and the last 12 hours of deletions.     |
 | **Startup / recrawls**             | Synchronous full crawl on start and on every "recrawl" trigger. Multi-minute on monorepos.           | Inline initial scan with a manual directory walker; FSEvents recursive mode on macOS; 5 ms event batching.  |
 | **`fs.inotify.max_user_watches`**  | Hits the Linux 8192-inode default on modest repos, then burns CPU re-scanning.                       | One registration per root. Irrelevant what the sysctl says.                                                 |
 | **Log noise**                      | `RecrawlWarning`, `No watching anymore`, `root dir disappeared` — shouted into every CI log at INFO. | WARN default. Nothing logged unless the kernel actually reported a problem. `RUST_LOG=debug` when needed.  |
@@ -275,11 +275,13 @@ every watched root:
   actively subscribed or triggered is never stale-reaped, regardless
   of idle time.
 - Tombstones (`exists: false` entries kept so `since` queries can
-  report deletions) are pruned down to the oldest named cursor's
-  watermark.  With no cursors, the prune is immediate — branch
-  churn on a monorepo doesn't accumulate ghost entries.  Subscribers
-  see deletions live via the tick broadcast and don't block the
-  prune.
+  report deletions) are pruned once they are **12 hours** old, as
+  watchman does by default.  A clock or named cursor older than a
+  pruned deletion gets a fresh instance: every file that exists, with
+  `is_fresh_instance: true`.  Until then each tombstone takes about as
+  much memory as a live file, so a build that deletes many uniquely
+  named files grows the index; `GHOSTS` in `status` counts them.  The
+  space is reused once they are pruned, and freed with the watch.
 
 Reaps log at `WARN` and appear in `watchman status` for the next 64
 events so a long-running LaunchAgent can't silently drop a watch you

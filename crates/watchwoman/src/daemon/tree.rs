@@ -18,8 +18,8 @@
 //!
 //! Deleted files leave a tombstone (`exists: false`) so `since`
 //! queries can still surface the deletion to clients that missed
-//! the tick.  Tombstones are pruned aggressively by the GC once no
-//! cursor still cares — see [`Tree::prune_tombstones_before`].
+//! the tick.  The GC prunes them by age — see
+//! [`Root::prune_tombstones`](super::root::Root::prune_tombstones).
 
 use std::ffi::OsStr;
 use std::fs::Metadata;
@@ -413,9 +413,9 @@ impl Tree {
         }
     }
 
-    /// Drop tombstones whose `oclock` is at or below `watermark` —
-    /// i.e. no outstanding cursor still needs them.  Returns the
-    /// number of entries removed.  Cheap when there are no tombstones.
+    /// Drop tombstones whose `oclock` is at or below `watermark`.
+    /// Returns the number of entries removed.  Cheap when there are no
+    /// tombstones.
     ///
     /// Note: the freed key/symlink bytes stay in the arena (bumpalo
     /// doesn't reclaim individual allocations).  They are reclaimed
