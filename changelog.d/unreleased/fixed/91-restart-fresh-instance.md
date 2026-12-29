@@ -1,0 +1,1 @@
+- **Clocks and named cursors from before a daemon restart get a fresh instance.** They were answered with every file but `is_fresh_instance: false`, so a client had no way to tell that files deleted during the restart were gone. A fresh instance now lists only files that exist.

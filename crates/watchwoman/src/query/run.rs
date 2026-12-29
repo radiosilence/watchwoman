@@ -129,18 +129,17 @@ pub fn run(root: &Arc<Root>, spec: &QuerySpec) -> QueryResult {
     let mut files = Vec::new();
     let since_tick =
         cursor_since.or_else(|| spec.since.as_ref().map(|s| s.tick_against(&root.clock)));
-    // SCM clocks and new cursors filter by path or start from nothing;
-    // only a clock on the tick axis can predate what the index still holds.
-    let clock_tick = match (cursor_since, &spec.since) {
-        (Some(tick), _) => (tick > 0).then_some(tick),
-        (None, Some(since @ (ClockSpec::Tick(_) | ClockSpec::Full { .. }))) => {
-            Some(since.tick_against(&root.clock))
-        }
-        _ => None,
+    // No clock is issued at tick 0: it stands for a clock from another
+    // daemon or watch, or a cursor with no history.  SCM clocks have it
+    // too, but filter by path, which only the event index can't answer.
+    let is_fresh_instance = match since_tick {
+        Some(0) if matches!(spec.since, Some(ClockSpec::Scm { .. })) => root.is_jj_events(),
+        None | Some(0) => true,
+        Some(tick) => tick < root.oldest_available_tick(),
     };
-    let is_fresh_instance = since_tick.is_none()
-        || (since_tick == Some(0) && root.is_jj_events())
-        || clock_tick.is_some_and(|tick| tick < root.oldest_available_tick());
+    // A fresh instance replaces what the client knew, so it lists every
+    // file that exists rather than what changed since its clock.
+    let since_tick = since_tick.filter(|_| !is_fresh_instance);
     let include_dirs = spec.always_include_directories;
 
     let rel_root = spec.relative_root.as_deref();
@@ -150,6 +149,9 @@ pub fn run(root: &Arc<Root>, spec: &QuerySpec) -> QueryResult {
             if let Some(t) = since_tick
                 && entry.oclock <= t
             {
+                continue;
+            }
+            if is_fresh_instance && !entry.exists {
                 continue;
             }
             // Watchman writes `.watchman-cookie-*` files in watched

@@ -19,15 +19,13 @@
 //! be dead-reaped: if the directory is gone, nothing useful is
 //! happening anyway.
 //!
-//! Every sweep also prunes tombstones (deleted-file entries) from
-//! each surviving root.  Subscribers ship deletions live via tick
-//! events, so we only need to keep tombstones around for named
-//! cursors that haven't caught up yet — the watermark is the oldest
-//! live cursor.  Keeps the tree from growing unboundedly as files
-//! churn through branch switches and build output.
+//! Every sweep also prunes tombstones (deleted-file entries) older
+//! than [`TOMBSTONE_RETENTION`] from each surviving root, which keeps
+//! the tree from growing unboundedly as files churn through branch
+//! switches and build output.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::time;
 
@@ -53,6 +51,10 @@ const DEAD_TICK_THRESHOLD: u32 = 2;
 /// Override at daemon start with `WATCHWOMAN_STALE_IDLE_SECS=<n>` —
 /// `0` disables stale reaping entirely (dead reaping still runs).
 const STALE_IDLE_SECS_DEFAULT: u64 = 60 * 60;
+
+/// How long a deletion stays available to `since` queries.  Matches
+/// watchman's default `gc_age_seconds`.
+const TOMBSTONE_RETENTION: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// Resolve the active stale-reap threshold from the environment, with
 /// the default as a fallback.  Read once per sweep so the user can
@@ -133,11 +135,11 @@ pub fn sweep(state: &DaemonState) {
         // a lot of file churn (branch switches, build output).  The
         // tree-side guard makes this a cheap no-op when there's
         // nothing to prune.
-        let (watermark, removed) = root.prune_tombstones();
+        let removed = root.prune_tombstones(Instant::now(), TOMBSTONE_RETENTION);
         if removed > 0 {
             tracing::debug!(
                 path = %path.display(),
-                watermark,
+                oldest_available_tick = root.oldest_available_tick(),
                 removed,
                 "pruned tombstones"
             );

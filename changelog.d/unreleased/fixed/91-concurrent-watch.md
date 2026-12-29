@@ -1,0 +1,1 @@
+- **Watching one directory from two clients at once no longer drops subscriptions.** Each call set up its own watch and the last to finish replaced the other, so anything already subscribed to the first stopped receiving changes. The second call now waits for the first and shares its watch.

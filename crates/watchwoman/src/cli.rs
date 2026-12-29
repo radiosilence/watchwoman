@@ -175,7 +175,7 @@ pub enum Command {
     },
     /// Force a full rescan of a root from disk.
     DebugRecrawl { path: String },
-    /// Ageout sweep (no-op in watchwoman; matches wire shape).
+    /// Forget deletions at least `age` seconds old, on every root.
     DebugAgeout {
         path: String,
         #[arg(long, default_value_t = 0)]

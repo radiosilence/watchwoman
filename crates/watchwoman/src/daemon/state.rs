@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use dashmap::DashMap;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::{Notify, mpsc};
 
 use super::root::{Root, WatcherCommand};
@@ -49,6 +49,9 @@ const REAP_LOG_CAPACITY: usize = 64;
 pub struct DaemonState {
     pub sock_path: PathBuf,
     pub roots: DashMap<PathBuf, Arc<Root>>,
+    /// One lock per path being registered, so that concurrent callers
+    /// share a [`Root`] rather than each building one.
+    registering: DashMap<PathBuf, Arc<Mutex<()>>>,
     pub shutdown: Arc<Notify>,
     pub shutting_down: AtomicBool,
     /// Monotonic clock anchor for `uptime_seconds` in the status
@@ -68,6 +71,7 @@ impl DaemonState {
         Self {
             sock_path,
             roots: DashMap::new(),
+            registering: DashMap::new(),
             shutdown: Arc::new(Notify::new()),
             shutting_down: AtomicBool::new(false),
             started_at: Instant::now(),
@@ -117,16 +121,33 @@ impl DaemonState {
     }
 
     /// Register a new root and spawn its watcher.  Idempotent — returning
-    /// the existing [`Root`] if one is already installed.
+    /// the existing [`Root`] if one is already installed, and waiting for
+    /// it if another caller is installing it.
+    ///
+    /// Re-watching counts as activity; it resets the stale timer for
+    /// long-lived tools that re-`watch-project` on every run.
     pub fn register_root(self: &Arc<Self>, path: PathBuf) -> anyhow::Result<Arc<Root>> {
-        if let Some(existing) = self.roots.get(&path) {
-            // Re-watching counts as activity; resets the stale timer
-            // for long-lived tools that re-`watch-project` on every run.
-            existing.touch();
-            return Ok(existing.clone());
+        if let Some(existing) = self.root(&path) {
+            return Ok(existing);
         }
+        let gate = self.registering.entry(path.clone()).or_default().clone();
+        let result = {
+            let _registering = gate.lock();
+            match self.root(&path) {
+                Some(existing) => Ok(existing),
+                None => self.install_root(&path),
+            }
+        };
+        // Handles are only cloned under the map's lock and each caller
+        // drops its own first, so the last one out finds the map's alone.
+        drop(gate);
+        self.registering
+            .remove_if(&path, |_, gate| Arc::strong_count(gate) == 1);
+        result
+    }
 
-        let metadata = std::fs::metadata(&path)
+    fn install_root(&self, path: &Path) -> anyhow::Result<Arc<Root>> {
+        let metadata = std::fs::metadata(path)
             .with_context(|| format!("resolving metadata for {}", path.display()))?;
         if !metadata.is_dir() {
             anyhow::bail!("watch root {} is not a directory", path.display());
@@ -136,9 +157,9 @@ impl DaemonState {
         let root_counter = Arc::new(AtomicU64::new(root_number));
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<WatcherCommand>();
         let state_dir = self.sock_path.parent().map(|p| p.to_path_buf());
-        let config = watcher::load_watchman_config(&path);
+        let config = watcher::load_watchman_config(path);
         let root = Arc::new(Root::new(
-            path.clone(),
+            path.to_path_buf(),
             root_number,
             root_counter,
             cmd_tx,
@@ -149,7 +170,7 @@ impl DaemonState {
 
         // Watch before crawling: a write during either step is then seen
         // by the crawl, or buffered as an event and applied after it.
-        let registration = watcher::register(&path)?;
+        let registration = watcher::register(path)?;
 
         // Seed the tree synchronously so the first query from the caller
         // sees a populated root — otherwise tools that watch-and-query in
@@ -157,7 +178,7 @@ impl DaemonState {
         let entries = if config.jj_events {
             Vec::new()
         } else {
-            watcher::initial_scan(&path, &config.ignores)
+            watcher::initial_scan(path, &config.ignores)
         };
         root.seed(entries);
 
@@ -181,7 +202,7 @@ impl DaemonState {
         }
 
         watcher::spawn(&root, registration, cmd_rx);
-        self.roots.insert(path.clone(), root.clone());
+        self.roots.insert(path.to_path_buf(), root.clone());
 
         Ok(root)
     }
@@ -223,18 +244,10 @@ mod tests {
     }
 
     /// `register_root` reads the persisted triggers after the crawl, so a
-    /// FIFO in their place holds it there while a file is written.
-    fn write_during_registration_is_indexed(jj_events: bool) {
-        let state_dir = Scratch::new().unwrap();
-        let scratch = Scratch::new().unwrap();
-        scratch.write("sub/before.txt", b"x").unwrap();
-        if jj_events {
-            scratch.write(".jj/marker", b"").unwrap();
-        }
-        let triggers = state_dir
-            .path()
-            .join("roots")
-            .join(path_slug(scratch.path()));
+    /// FIFO in their place holds it there until [`open_gate`]'s file is
+    /// written and closed.
+    fn gate_registration(state_dir: &Scratch, root: &Path) -> PathBuf {
+        let triggers = state_dir.path().join("roots").join(path_slug(root));
         std::fs::create_dir_all(&triggers).unwrap();
         let fifo = triggers.join("triggers.json");
         let status = std::process::Command::new("mkfifo")
@@ -242,23 +255,36 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+        fifo
+    }
+
+    /// Opening for write returns once the reader has opened it too.
+    async fn open_gate(fifo: PathBuf) -> std::fs::File {
+        tokio::time::timeout(
+            TIMEOUT,
+            tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(fifo)),
+        )
+        .await
+        .expect("registration never read the persisted triggers")
+        .unwrap()
+        .unwrap()
+    }
+
+    fn write_during_registration_is_indexed(jj_events: bool) {
+        let state_dir = Scratch::new().unwrap();
+        let scratch = Scratch::new().unwrap();
+        scratch.write("sub/before.txt", b"x").unwrap();
+        if jj_events {
+            scratch.write(".jj/marker", b"").unwrap();
+        }
+        let fifo = gate_registration(&state_dir, scratch.path());
 
         let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
         let path = scratch.path().to_path_buf();
         let rt = runtime(8);
         rt.block_on(async {
             let registering = tokio::task::spawn_blocking(move || state.register_root(path));
-            // Opening for write returns once the reader has opened it too.
-            let mut gate = tokio::time::timeout(
-                TIMEOUT,
-                tokio::task::spawn_blocking(move || {
-                    std::fs::OpenOptions::new().write(true).open(fifo)
-                }),
-            )
-            .await
-            .expect("registration never read the persisted triggers")
-            .unwrap()
-            .unwrap();
+            let mut gate = open_gate(fifo).await;
             scratch.write("sub/during.txt", b"x").unwrap();
             gate.write_all(b"[]").unwrap();
             drop(gate);
@@ -287,6 +313,63 @@ mod tests {
     #[test]
     fn write_during_registration_is_indexed_in_jj_mode() {
         write_during_registration_is_indexed(true);
+    }
+
+    #[test]
+    fn concurrent_registrations_share_one_root() {
+        let state_dir = Scratch::new().unwrap();
+        let scratch = Scratch::new().unwrap();
+        let fifo = gate_registration(&state_dir, scratch.path());
+        let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
+        let register = || {
+            let state = state.clone();
+            let path = scratch.path().to_path_buf();
+            tokio::task::spawn_blocking(move || state.register_root(path))
+        };
+        let rt = runtime(8);
+        let registered = rt.block_on(async {
+            let first = register();
+            let mut gate = open_gate(fifo).await;
+            let second = register();
+            // The map's handle on the lock, and one for each caller.
+            tokio::time::timeout(TIMEOUT, async {
+                while state
+                    .registering
+                    .get(scratch.path())
+                    .is_none_or(|lock| Arc::strong_count(&lock) < 3)
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the second caller never joined the registration");
+            gate.write_all(b"[]").unwrap();
+            drop(gate);
+
+            let both = async { (first.await.unwrap(), second.await.unwrap()) };
+            tokio::time::timeout(TIMEOUT, both).await
+        });
+        // A second reader of the FIFO would hang an ordinary runtime drop.
+        rt.shutdown_background();
+        let (first, second) = registered.expect("each caller registered a root of its own");
+        let first = first.unwrap();
+        assert!(Arc::ptr_eq(&first, &second.unwrap()));
+        assert!(Arc::ptr_eq(&first, &state.root(scratch.path()).unwrap()));
+        assert!(state.registering.is_empty());
+    }
+
+    #[test]
+    fn a_failed_registration_can_be_retried() {
+        let state_dir = Scratch::new().unwrap();
+        let scratch = Scratch::new().unwrap();
+        let state = Arc::new(DaemonState::new(state_dir.path().join("sock")));
+        let rt = runtime(2);
+        let _guard = rt.enter();
+        let path = scratch.path().join("later");
+        assert!(state.register_root(path.clone()).is_err());
+        assert!(state.registering.is_empty());
+        std::fs::create_dir(&path).unwrap();
+        assert!(state.register_root(path).is_ok());
     }
 
     #[test]

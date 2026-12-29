@@ -185,6 +185,17 @@ Opaque strings from the daemon's perspective:
 - `n:<cursor_name>` — named cursor, auto-managed by the daemon.
 - `scm:<vcs>:<merge-base>` — SCM-aware window.
 
+A clock the daemon has no complete history for is answered as a fresh
+instance: `is_fresh_instance: true`, with every matching file that
+exists and no deletions. That covers a clock from another daemon or an
+earlier watch, a named cursor used for the first time, and any clock
+older than a deletion the daemon has dropped, which it does once the
+deletion is 12 hours old.
+
+`scm:` clocks are the exception. They select files by path from the
+diff against the merge base and are not fresh instances, so a file
+whose deletion has been dropped, or predates the watch, is omitted.
+
 ## Capabilities advertised
 
 Commands (`command-<name>`), expression terms (`term-<name>`),
